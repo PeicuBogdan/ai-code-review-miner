@@ -1,0 +1,26 @@
+[project]
+name = "review-miner"
+version = "0.1.0"
+description = "Mine GitHub review feedback on AI-agent pull requests and find recurring problems."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0", "python-dotenv>=1.2"]
+
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff>=0.17,<0.18"]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
