@@ -13,6 +13,10 @@ Built by Bogdan for a junior full-stack interview: he must be able to explain ev
 - After each milestone, stop and ask Bogdan 2-3 questions about the code.
 - Prefer simple, readable code over clever code. Standard library first; each new dependency needs Bogdan's OK.
 - No parallel research subagents without Bogdan's OK; state the expected cost first.
+- End every step with: (1) a 3-line status, (2) the next step as options A/B/C with a recommendation and why,
+  (3) any approvals needed, listed together. Bogdan answers with a letter. Within an approved step, write files
+  and run the allowed checks without asking again; stop only for installs, commits, pushes, new dependencies
+  or decisions.
 
 ## Decision rights
 - Bogdan decides: architecture, data model, taxonomy, final labels, rules in AGENTS.md/CLAUDE.md, CI checks,
