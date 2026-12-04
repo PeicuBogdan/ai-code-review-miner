@@ -1,0 +1,31 @@
+# Secrets: never commit real credentials
+.env
+.env.*
+!.env.example
+
+# Local data: SQLite database and HTTP cache (recreated by the tool)
+data/
+*.sqlite
+*.sqlite3
+
+# Python build and cache files
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Claude Code personal files (not shared)
+.claude/settings.local.json
+CLAUDE.local.md
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
