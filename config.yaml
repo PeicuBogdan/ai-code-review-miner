@@ -1,0 +1,22 @@
+# review-miner settings (non-secret). Secrets live only in environment variables / .env.
+# Each milestone adds the settings it uses.
+
+llm:
+  classifier_model: claude-haiku-5-5
+  prompt_version: v1             # bump on ANY prompt/schema/effort/max_tokens change (Bogdan approves)
+  max_tokens: 1024               # thinking tokens count toward this limit
+  effort: low
+  # No temperature: claude-haiku-5-5 rejects non-default values; API version 2026-10-21 rejects it on every model.
+  confidence_threshold: 0.7      # below this -> "needs human review"
+
+pricing:                         # USD per 1M tokens
+  source: https://platform.claude.com/docs/en/about-claude/pricing
+  checked_on: "2026-12-04"       # checked against the live page
+  verified_by_human: false       # Bogdan sets true after checking; paid runs refuse to start while false
+  models:
+    claude-haiku-5-5:  {input: 0.10, output: 0.50}     # prompts <= 100K tokens
+    claude-sonnet-5-5: {input: 2.00, output: 10.00}
+    claude-opus-5-5:   {input: 4.00, output: 20.00}
+
+budget:
+  default_max_cost_usd: 2.0      # MAX_COST_USD in the environment overrides this
