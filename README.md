@@ -13,13 +13,14 @@ checks) that stop them at the source.
 | Milestone | What | State |
 |---|---|---|
 | M0 | Repo setup, config loader, CLI skeleton, CI | done |
-| M1 | Collect PRs, reviews, comments and commits from GitHub into SQLite | planned |
+| M1 | Collect PRs, reviews, comments and commits from GitHub into SQLite | done |
 | M2 | Classify feedback (regex rules + optional LLM, checked against hand-made labels) | planned |
 | M3 | Metrics and report: top recurring problems | planned |
 | M4 | Proposed pipeline fixes: rules files and CI checks | planned |
 | M5 | Before/after experiment on a small Spring Boot project | planned |
 
-Only M0 exists today. The only command is `check-config`.
+M0 and M1 exist today. Commands: `check-config`, `collect`, `detect`, `status`
+(see [Collecting data](#collecting-data-m1)).
 
 ## Quickstart
 
@@ -29,6 +30,7 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 uv sync
 uv run review-miner --help
 uv run review-miner check-config
+uv run review-miner status          # offline: what is stored ("no data yet" at first)
 ```
 
 Without uv:
@@ -49,7 +51,8 @@ uv run --locked ruff format --check .
 
 ## Configuration
 
-- [config.yaml](config.yaml) holds the non-secret settings: model, prices, budget.
+- [config.yaml](config.yaml) holds the non-secret settings: GitHub API, repositories, date window,
+  AI-agent detection rules, noise filters, model, prices, budget.
   `pricing.verified_by_human` stays `false` until a person has checked the prices; later paid runs
   refuse to start while it is `false`.
 - Secrets are read only from environment variables, optionally from a local `.env` file (gitignored).
@@ -59,6 +62,85 @@ uv run --locked ruff format --check .
   - `MAX_COST_USD`: optional, overrides the budget cap from `config.yaml`.
 
 `check-config` shows whether each secret is `set` or `missing`. It never prints a value.
+
+## Collecting data (M1)
+
+```
+uv run review-miner collect --list-only                  # list PRs, detect AI ones (~125 requests)
+uv run review-miner collect --repo dotnet/fsharp --limit 10   # small pilot
+uv run review-miner collect                              # everything in config.yaml
+uv run review-miner detect                               # offline: re-apply the rules in config.yaml
+uv run review-miner status --sample 20                   # offline: counts, top commenters, a sample
+```
+
+`collect` needs `GITHUB_TOKEN` (exit code 1 with a hint if it is missing). Invalid options exit with 2.
+
+**What it does for each repository** (`src/review_miner/collect.py`): list the pull requests newest
+first until `collection.since`, detect which are AI-written, then for the newest
+`max_ai_prs_per_repo` AI PRs inside the date window fetch the details, reviews, inline comments,
+conversation comments, commits and timeline. All of one PR is fetched before anything is written,
+then stored in a single transaction, so a failure never leaves a half-written PR and the PR is simply
+retried on the next run.
+
+**Repositories** (checked by hand before choosing them; window 2026-08-01 to 2026-11-05, so that slow
+PRs had a month to finish):
+
+| Repository | AI agent | Why it is useful |
+|---|---|---|
+| dotnet/runtime | GitHub Copilot coding agent (PR author) | C#, many maintainers review the agent |
+| github/gh-aw | Copilot coding agent (PR author) | Go, one maintainer steers the agent with `@copilot ...` comments |
+| dotnet/fsharp | Claude Code ("Generated with Claude Code" in the PR body) | F#, PRs opened by humans, many review bodies |
+
+**How a PR counts as AI-written.** Three cheap signals from the PR list, matched case-insensitively
+with plain equality / prefix / substring (never regex on untrusted text): the author login, the branch
+prefix and a marker text in the PR body. Every matching signal is stored in `ai_signals`, so you can
+always see why a PR was included. `status` counts PRs that match only by branch name separately (a
+weak signal, for example a human who took over a `copilot/...` branch).
+
+**What counts as human feedback.** The SQL view `human_feedback` is the single definition: review
+comments, conversation comments and review bodies on AI PRs, written by someone who is not a bot, not
+the PR author, and not matching `feedback.ignore_patterns` (CI commands such as `/azp run`, pure
+"LGTM", agent replies like "Fixed in abc1234", and AI reviews that a human account posts with a robot
+emoji). Bots are accounts GitHub marks as `Bot`, logins ending in `[bot]`, and the accounts listed in
+`detection.extra_bot_logins` (some bots are typed `User`).
+
+```mermaid
+erDiagram
+  repos ||--o{ pull_requests : has
+  pull_requests ||--o{ ai_signals : "why it is AI"
+  pull_requests ||--o{ reviews : has
+  pull_requests ||--o{ review_comments : "inline comments"
+  pull_requests ||--o{ issue_comments : "conversation"
+  pull_requests ||--o{ commits : has
+  pull_requests ||--o{ pr_events : "timeline subset"
+```
+
+GitHub ids are the primary keys, so a re-run updates rows instead of duplicating them. The schema is
+in [schema.sql](src/review_miner/schema.sql). Data lives in `data/` (gitignored): the analysis
+database and a separate HTTP cache that can be deleted without losing anything important.
+
+**Rate limits and caching.** GitHub allows 5,000 authenticated requests per hour. The client stores
+each response with its ETag and sends `If-None-Match` next time; a `304 Not Modified` does not count
+against the limit. It waits when the limit is used up, retries server errors with growing pauses, and
+never sends the token anywhere but `api.github.com` (a `Link` header pointing elsewhere is refused).
+Measured on the real run: the first full collection used about 2,000 requests (about 20 minutes);
+a second run used about 100, because unchanged PRs are not fetched again and only list pages whose
+content changed are charged.
+
+**Result of the first collection (2026-12-05).** 285 AI pull requests with details
+(100 + 100 + 85) and 636 human feedback comments after filtering. The AI PR counts per repository
+matched GitHub's own search results (249 / 2,997 / 82 by author or marker).
+
+**Known limits.**
+- A signal can be removed afterwards (an edited PR body, a renamed branch), so the AI PR count is a
+  lower bound.
+- The sample is the newest 100 AI PRs per repository in a three-month window, not a random sample.
+- One reviewer dominates each repository: 172 of 389 comments in dotnet/runtime, 68 of 111 in
+  github/gh-aw and 96 of 136 in dotnet/fsharp come from a single person each, so category shares
+  mostly reflect those people's habits.
+- Some AI-written reviews and agent commands from human accounts still get through (for example
+  "@copilot resolve the merge conflicts"); the classification step (M2) is where they are handled.
+- GitHub lists at most 250 commits per PR; longer PRs are logged with a warning.
 
 ## How AI is used in this project
 
