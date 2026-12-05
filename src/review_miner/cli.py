@@ -25,6 +25,7 @@ from review_miner.detect import build_rules, run_detect
 from review_miner.github import GitHubClient, GitHubError
 from review_miner.http_cache import HttpCache
 from review_miner.labels import LabelError, export_sample
+from review_miner.rules import build_category_rules, run_rules
 from review_miner.status import NO_DATA, summarize
 
 DEFAULT_CONFIG = Path("config.yaml")
@@ -150,6 +151,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help="overwrite an existing CSV (and its labels!)",
+    )
+
+    classify = commands.add_parser(
+        "classify", help="label the stored comments with the regex rules (offline)"
+    )
+    methods = classify.add_mutually_exclusive_group(required=True)
+    methods.add_argument(
+        "--rules", action="store_true", help="use the regex rules of config.yaml"
     )
     return parser
 
@@ -284,6 +293,25 @@ def export_sample_command(config: dict[str, Any], args: argparse.Namespace) -> i
     return 0
 
 
+def classify_command(config: dict[str, Any]) -> int:
+    """Rewrite the rule-based labels (no database file is created)."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        summary = run_rules(conn, build_category_rules(config))
+    share = 100 * summary.matched / summary.comments if summary.comments else 0
+    print(
+        f"{summary.comments} comments, {summary.matched} matched by a rule ({share:.0f}%)"
+    )
+    for category, count in sorted(
+        summary.by_category.items(), key=lambda item: (-item[1], item[0])
+    ):
+        print(f"  {count:5d}  {category}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a command and return the exit code.
 
@@ -305,6 +333,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return status_command(config, args.sample)
         if args.command == "export-sample":
             return export_sample_command(config, args)
+        if args.command == "classify":
+            return classify_command(config)
     except (ConfigError, GitHubError, StorageError, LabelError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

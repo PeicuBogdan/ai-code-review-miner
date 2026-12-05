@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from review_miner.taxonomy import CATEGORIES
+
 REQUIRED_SECTIONS = (
     "llm",
     "pricing",
@@ -20,6 +22,7 @@ REQUIRED_SECTIONS = (
     "collection",
     "detection",
     "feedback",
+    "classification",
 )
 AGENT_RULE_KEYS = ("author_logins", "branch_prefixes", "body_markers")
 REPO_NAME = re.compile(r"[\w.-]+/[\w.-]+")
@@ -183,6 +186,28 @@ def _validate_feedback(feedback: Mapping[str, Any]) -> None:
             ) from error
 
 
+def _validate_classification(classification: Mapping[str, Any]) -> None:
+    """Rules are per category; 'other' is the fallback and has none."""
+    rules = _require_section(classification, "rules", "classification")
+    for category, patterns in rules.items():
+        where = f"classification.rules.{category}"
+        if category not in CATEGORIES or category == "other":
+            raise ConfigError(
+                f"{where}: not a category with rules (allowed: "
+                f"{', '.join(c for c in CATEGORIES if c != 'other')})"
+            )
+        _check_text_list(patterns, where)
+        if not patterns:
+            raise ConfigError(f"{where} needs at least one pattern")
+        for pattern in patterns:
+            try:
+                re.compile(pattern, PATTERN_FLAGS)
+            except re.error as error:
+                raise ConfigError(
+                    f"{where}: invalid regex '{pattern}': {error}"
+                ) from error
+
+
 def validate_config(config: Any) -> None:
     """Raise ConfigError if the parsed config.yaml is not usable."""
     if not isinstance(config, Mapping):
@@ -234,6 +259,7 @@ def validate_config(config: Any) -> None:
     _validate_repos(config.get("repos"))  # a list, so not part of REQUIRED_SECTIONS
     _validate_detection(config["detection"])
     _validate_feedback(config["feedback"])
+    _validate_classification(config["classification"])
 
 
 def load_config(path: Path) -> dict[str, Any]:

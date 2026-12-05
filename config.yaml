@@ -65,3 +65,77 @@ feedback:
     - '^/ba-g\b'                                    # dotnet "build analysis green" override command
     - '^lgtm\b.{0,60}\bunrelated\b'                 # "LGTM, the build failure is unrelated"
     - '^accepted\b'                                 # a maintainer replying to a bot review comment
+
+classification:
+  # Regex rules per category: Python regex, case-insensitive, searched in the comment text
+  # WITHOUT fenced code blocks and quoted ("> ...") lines. ORDER = PRIORITY: the first category
+  # with a matching pattern wins. "other" has no rules: a comment nothing matches stays unclassified.
+  # Written from general review language before looking at any human label, then frozen:
+  # changes after the first evaluation are reported separately as "after tuning".
+  rules:
+    security:
+      - '\b(security|vulnerab\w*|injection|xss|csrf|ssrf|sanitiz\w+|path traversal|untrusted (input|data))\b'
+      - '\b(hard-?coded|leak\w*|expos\w+)\b.{0,30}\b(secrets?|tokens?|passwords?|credentials?|api keys?)\b'
+      - '\b(secrets?|tokens?|passwords?|credentials?|api keys?)\b.{0,30}\b(leak\w*|expos\w+|logged|hard-?coded)\b'
+    ci_failure:
+      - '\bci\b.{0,25}\b(fail\w*|red|broken)\b'
+      - '\bfix\b.{0,15}\b(ci|build|test)s?\b.{0,10}\b(failures?|errors?|break\w*)\b'
+      - '\b(build|pipeline|checks?)s?\b.{0,25}\b(fail\w*|broken|red)\b'
+      - '\b(failing|failed) (ci|checks?|builds?|pipelines?)\b'
+      - '\btests? (are |is )?(still )?(fail\w*|broken)\b'
+    missing_tests:
+      - '\b(add|adding|write|include|needs?|missing|lacks?|without|no|more)\b.{0,30}\b(unit |regression |integration |new |any )?(tests?|test cases?|coverage)\b'
+      - '\b(test coverage|regression tests?|unit tests?|test cases?)\b'
+      - '\b(untested|not (covered|tested)|isn.t tested)\b'
+    error_handling:
+      - '\b(error handling|exception handling|try[/ -]?catch|null ?checks?|nullref\w*|null reference|unhandled|swallow\w*|fail gracefully)\b'
+      - '\bhandle\b.{0,25}\b(errors?|exceptions?|failures?|nulls?|nil|none|empty|timeouts?|missing|invalid)\b'
+      - '\b(check|guard|validate)\b.{0,20}\b(null|nil|none|empty|invalid)\b'
+      - '\b(throws?|raise[sd]?|catch(es)?)\b.{0,25}\bexceptions?\b'
+      - '\b(timeouts?|retry|retries|fallback)\b'
+    scope_creep:
+      - '\b(unrelated|out of scope|scope creep|beyond (the )?scope|drive-by)\b'
+      - '\bnot (part of|related to)\b.{0,30}\b(this|the) (pr|change|issue|task|fix)\b'
+      - '\bseparate (pr|pull request|change|commit|issue)s?\b'
+      - '\bunnecessary (changes?|diffs?|modifications?|reformat\w*|whitespace)\b'
+      - '\b(diff|pr|change) is (still )?(way |much |far )?too (big|large|noisy)\b'
+      - '\btoo many (changes|files)\b'
+      - '\b(revert|undo|drop)\b.{0,30}\b(unrelated|unnecessary|these changes)\b'
+      - '\b(keep|make) (the |this )?(change|diff|pr|fix)s?\b.{0,15}\b(minimal|small|focused)\b'
+      - '\bwhitespace[- ]only\b'
+      - '\breformat\w*\b'
+    dead_or_duplicate_code:
+      - '\b(dead code|unused|unreachable|redundant|leftover|duplicat\w+|copy[- ]?past\w+)\b'
+      - '\b(already|no longer)\b.{0,20}\b(exists?|handled|covered|implemented|used|needed|defined)\b'
+      - '\bnot (used|needed|necessary|required)\b'
+      - '\b(can|should) (just |simply )?(be )?(removed|deleted|dropped)\b'
+      - '\b(reuse|use)\b.{0,15}\bexisting\b'
+      - '\bexisting (helpers?|utilit\w+|method|function)\b'
+    ignores_convention:
+      - '\b(conventions?|style guide|coding (style|guidelines?|standards?)|idiomatic|editorconfig)\b'
+      - '\b(inconsistent\w*|consistent with|consistency)\b'
+      - '\b(follow\w*|match\w*|mirror\w*)\b.{0,25}\b(existing|repo|project|our|same|other)\b.{0,15}\b(pattern|style|convention|approach|code|files?|tests?)s?\b'
+      - '\b(we|i) (usually|always|typically|prefer|generally|normally)\b'
+      - '\b(copilot-instructions|agents?\.md|claude\.md|contributing)\b'
+      - '\b(lint\w*|formatting|dotnet format|formatter|analyzers?)\b'
+      - '\bin this (repo|repository|codebase|project)\b'
+      - '\bother (places|tests|files|callers|code)\b.{0,30}\b(use|do|follow)\b'
+    readability_docs:
+      - '\b(renam\w+|naming|misleading name|better name|confusing|unclear|readab\w+|simplif\w+|clarif\w+|verbose)\b'
+      - '\bhard to (read|follow|understand|reason about)\b'
+      - '\b(typos?|spelling|wording|grammar|nit)\b'
+      - '\b(docs?|documentation|docstrings?|readme|xml docs?|changelog|release notes)\b'
+      - '\b(add|adding|update|explain|improve|outdated|stale|missing)\b.{0,20}\bcomments?\b'
+      - '\bcomments?\b.{0,15}\b(explain\w*|above|here|outdated|stale|wrong)\b'
+    correctness:
+      - '\b(bugs?|buggy|incorrect\w*|wrong|mismatch\w*|inverted|off[- ]by[- ]one)\b'
+      - '\b(edge cases?|corner cases?|race conditions?|deadlocks?|thread[- ]safe\w*|concurren\w+|overflow|infinite loop|memory leak|crash\w*)\b'
+      - '\b(will|would|could|might)\b.{0,20}\b(fail|break|crash|throw|hang|never|always|return)\b'
+      - '\b(doesn.t|does not|didn.t|won.t|isn.t|is not)\b.{0,25}\b(work|compile|handle|match|account for|behave|return|apply)\b'
+      - '\b(always|never)\b.{0,15}\b(true|false|null|called|reached|happens?|returns?|empty)\b'
+      - '\b(breaking change|behaviou?r change|regression)\b'
+      - '\b(does not compile|compil\w+ (error|fail\w*))\b'
+    question:
+      # Only a question that is NOT a polite request ("can you check X?" belongs to its topic).
+      - '^(?!(@\S+\s+)?(please\s+)?(can|could|would|will)\s+you\b)(?s:.*)\?\s*\Z'
+      - '\b(out of curiosity|just curious|i am wondering|i.m wondering|i.m curious|not sure (why|whether|if))\b'

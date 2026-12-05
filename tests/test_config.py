@@ -49,6 +49,7 @@ VALID: dict[str, Any] = {
         "extra_bot_logins": ["SomeBot"],
     },
     "feedback": {"ignore_patterns": [r"^lgtm\b"]},
+    "classification": {"rules": {"security": [r"\bxss\b"], "question": [r"\?\s*\Z"]}},
 }
 
 
@@ -109,12 +110,35 @@ def test_top_level_must_be_a_mapping(tmp_path: Path) -> None:
         "repos",
         "detection",
         "feedback",
+        "classification",
     ],
 )
 def test_missing_section_names_the_section(section: str) -> None:
     config = make_config()
     del config[section]
     with pytest.raises(ConfigError, match=section):
+        validate_config(config)
+
+
+@pytest.mark.parametrize(
+    ("rules", "message"),
+    [
+        ({"other": ["x"]}, "classification.rules.other"),  # the fallback has no rules
+        ({"noise": ["x"]}, "classification.rules.noise"),  # human-only label
+        ({"security": []}, "at least one pattern"),
+        ({"security": "xss"}, "must be a list"),
+        ({"security": ["("]}, "invalid regex '('"),
+    ],
+)
+def test_bad_classification_rules_are_rejected(rules: Any, message: str) -> None:
+    config = make_config(**{"classification.rules": rules})
+    with pytest.raises(ConfigError, match=re.escape(message)):
+        validate_config(config)
+
+
+def test_classification_needs_a_rules_mapping() -> None:
+    config = make_config(**{"classification": {}})
+    with pytest.raises(ConfigError, match="rules"):
         validate_config(config)
 
 

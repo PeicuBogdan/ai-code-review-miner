@@ -221,6 +221,28 @@ def test_export_sample_writes_the_csv_and_refuses_to_overwrite_it(
     assert "--force" in capsys.readouterr().err
 
 
+def test_classify_needs_a_method_and_creates_no_database(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli(local_config, "classify")
+    assert exit_info.value.code == 2
+    assert cli(local_config, "classify", "--rules") == 0
+    assert "no data yet" in capsys.readouterr().out
+    assert not (tmp_path / "db.sqlite").exists()
+
+
+def test_classify_rules_prints_the_summary(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = connect(tmp_path / "db.sqlite")
+    upsert(db, "repos", {"id": 1, "full_name": "o/r"})
+    db.commit()
+    db.close()
+    assert cli(local_config, "classify", "--rules") == 0
+    assert "0 comments, 0 matched by a rule (0%)" in capsys.readouterr().out
+
+
 def test_export_sample_rejects_a_bad_per_repo(local_config: Path) -> None:
     with pytest.raises(SystemExit) as exit_info:
         cli(local_config, "export-sample", "--per-repo", "0")
