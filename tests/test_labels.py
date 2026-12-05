@@ -11,6 +11,7 @@ import pytest
 from review_miner.db import connect, upsert
 from review_miner.labels import (
     COLUMNS,
+    LABELLING_DECISIONS,
     NOISE_LABEL,
     LabelError,
     export_sample,
@@ -285,3 +286,10 @@ def test_the_exported_csv_can_be_labelled_and_imported(
         writer.writeheader()
         writer.writerows(rows)
     assert import_labels(conn, tmp_path / "s.csv").imported == len(rows)
+
+
+def test_guide_lists_the_labelling_decisions() -> None:
+    text = guide_text()
+    assert "## Labelling decisions" in text
+    assert all(decision in text for decision in LABELLING_DECISIONS)
+    assert len(LABELLING_DECISIONS) == 3

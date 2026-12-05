@@ -22,6 +22,15 @@ from review_miner.taxonomy import DESCRIPTIONS, is_category
 NOISE_LABEL = "noise"
 
 GUIDE_NAME = "GUIDE.md"
+# Decisions about borderline comments (Bogdan, 2026-12-05). Documentation for the labeller:
+# they are not encoded in the regex rules, which stay frozen.
+LABELLING_DECISIONS = (
+    "`noise` includes AI-generated reviews, even when posted from a human account.",
+    "`ci_failure` includes reports of tests failing in CI, even when the comment also "
+    "explains the technical root cause.",
+    "`ci_failure` includes requests to investigate a failing test, even when the comment "
+    "is only a link to the result.",
+)
 COLUMNS = (
     "source",
     "source_id",
@@ -111,6 +120,10 @@ def guide_text() -> str:
         "",
         f"- `{NOISE_LABEL}`: not real feedback: a bot-style command, a thank-you, a reply that is "
         "not about the code. It is left out of the accuracy numbers and reported separately.",
+        "",
+        "## Labelling decisions",
+        "",
+        *[f"- {decision}" for decision in LABELLING_DECISIONS],
         "",
         "Leave `label` empty to skip a row. Do not edit the other columns.",
         "A leading `'` in `body` was added by the export so spreadsheets show the text as text.",

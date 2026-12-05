@@ -169,6 +169,16 @@ by row and changed 3. So they are LLM-assisted and human-reviewed, not fully han
 label `noise` marks "not real feedback" (a command, a thank-you); noise rows are left out of every
 accuracy number and reported on their own.
 
+**Labelling decisions.** Borderline cases were decided like this (also in `data/labels/GUIDE.md`):
+
+- `noise` includes AI-generated reviews, even when posted from a human account.
+- `ci_failure` includes reports of tests failing in CI, even when the comment also explains the
+  technical root cause.
+- `ci_failure` includes requests to investigate a failing test, even when the comment is only a link
+  to the result.
+
+These are labelling guidance only. They are not encoded in the regex rules, which stay frozen.
+
 **Blind evaluation.** The rules were written from general review language, without access to the
 labels, and committed (`a9dbd57`) before the labels were imported. The numbers below are the first
 measurement of those frozen rules.
