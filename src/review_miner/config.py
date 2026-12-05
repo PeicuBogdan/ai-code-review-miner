@@ -23,6 +23,8 @@ REQUIRED_SECTIONS = (
 )
 AGENT_RULE_KEYS = ("author_logins", "branch_prefixes", "body_markers")
 REPO_NAME = re.compile(r"[\w.-]+/[\w.-]+")
+# Flags for feedback.ignore_patterns: validated here and used by detect.py.
+PATTERN_FLAGS = re.IGNORECASE
 
 
 class ConfigError(Exception):
@@ -139,6 +141,20 @@ def _validate_repos(repos: Any) -> None:
         raise ConfigError("repos contains a duplicate entry")
 
 
+def _check_no_shared_rules(agents: Mapping[str, Mapping[str, Any]]) -> None:
+    """Two agents must not claim the same value: ai_signals could not tell them apart."""
+    for key in AGENT_RULE_KEYS:
+        owner: dict[str, str] = {}
+        for name, rules in agents.items():
+            for value in rules[key]:
+                first = owner.setdefault(value.lower(), name)
+                if first != name:
+                    raise ConfigError(
+                        f"detection.agents: '{value}' is listed in {key} of both "
+                        f"'{first}' and '{name}'"
+                    )
+
+
 def _validate_detection(detection: Mapping[str, Any]) -> None:
     agents = _require_section(detection, "agents", "detection")
     if not agents:
@@ -151,6 +167,7 @@ def _validate_detection(detection: Mapping[str, Any]) -> None:
             _check_text_list(rules.get(key), f"{where}.{key}")
         if not any(rules[key] for key in AGENT_RULE_KEYS):
             raise ConfigError(f"{where} needs at least one non-empty rule list")
+    _check_no_shared_rules(agents)
     _check_text_list(detection.get("extra_bot_logins"), "detection.extra_bot_logins")
 
 
@@ -159,7 +176,7 @@ def _validate_feedback(feedback: Mapping[str, Any]) -> None:
     _check_text_list(patterns, "feedback.ignore_patterns")
     for pattern in patterns:
         try:
-            re.compile(pattern, re.IGNORECASE)  # the flag detect.py will use
+            re.compile(pattern, PATTERN_FLAGS)
         except re.error as error:
             raise ConfigError(
                 f"feedback.ignore_patterns: invalid regex '{pattern}': {error}"

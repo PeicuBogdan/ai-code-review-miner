@@ -202,6 +202,15 @@ def test_bad_collection_settings_are_rejected(
         validate_config(make_config(**change))
 
 
+def test_two_agents_cannot_claim_the_same_value() -> None:
+    def agent(marker: str) -> dict[str, list[str]]:
+        return {"author_logins": [], "branch_prefixes": [], "body_markers": [marker]}
+
+    agents = {"a": agent("Made by AI"), "b": agent("made by ai")}  # same, ignoring case
+    with pytest.raises(ConfigError, match="both 'a' and 'b'"):
+        validate_config(make_config(**{"detection.agents": agents}))
+
+
 def test_env_settings_are_read_from_the_given_mapping() -> None:
     env = {
         "GITHUB_TOKEN": "gh-fake",
