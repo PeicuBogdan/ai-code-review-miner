@@ -243,6 +243,62 @@ def test_classify_rules_prints_the_summary(
     assert "0 comments, 0 matched by a rule (0%)" in capsys.readouterr().out
 
 
+def test_import_labels_and_evaluate_without_a_database_create_nothing(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli(local_config, "import-labels", str(tmp_path / "x.csv")) == 0
+    assert cli(local_config, "evaluate") == 0
+    assert capsys.readouterr().out.count("no data yet") == 2
+    assert not (tmp_path / "db.sqlite").exists()
+
+
+def test_import_and_evaluate_report_problems_with_exit_one(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = connect(tmp_path / "db.sqlite")
+    upsert(db, "repos", {"id": 1, "full_name": "o/r"})
+    db.commit()
+    db.close()
+    assert cli(local_config, "import-labels", str(tmp_path / "missing.csv")) == 1
+    assert "not found" in capsys.readouterr().err
+    assert cli(local_config, "evaluate") == 1
+    assert "classify --rules" in capsys.readouterr().err
+
+
+def test_import_labels_and_evaluate_end_to_end(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = connect(tmp_path / "db.sqlite")
+    upsert(db, "repos", {"id": 1, "full_name": "o/r"})
+    pr = {"id": 10, "repo_id": 1, "number": 1, "title": "t", "state": "closed"}
+    pr |= {"created_at": "t", "updated_at": "t", "html_url": "u", "is_ai": 1}
+    upsert(db, "pull_requests", {**pr, "author_login": "Copilot"})
+    for comment_id, body in ((1, "Please add a unit test."), (2, "Thanks!!")):
+        comment = {"id": comment_id, "pr_id": 10, "author_login": "bob"}
+        comment |= {
+            "author_is_bot": 0,
+            "body": body,
+            "created_at": "t",
+            "html_url": "u",
+        }
+        upsert(db, "issue_comments", comment)
+    db.commit()
+    db.close()
+    labels = tmp_path / "labels.csv"
+    labels.write_text(
+        "source,source_id,label,note\n"
+        "issue_comment,1,missing_tests,\n"
+        "issue_comment,2,noise,changed by me\n",
+        encoding="utf-8",
+    )
+    assert cli(local_config, "classify", "--rules") == 0
+    assert cli(local_config, "import-labels", str(labels)) == 0
+    assert cli(local_config, "evaluate") == 0
+    out = capsys.readouterr().out
+    assert "2 labels imported (of them 1 noise), 0 skipped (empty); 1 marked" in out
+    assert "accuracy (no match = other): 1/1 (100%)" in out
+
+
 def test_export_sample_rejects_a_bad_per_repo(local_config: Path) -> None:
     with pytest.raises(SystemExit) as exit_info:
         cli(local_config, "export-sample", "--per-repo", "0")

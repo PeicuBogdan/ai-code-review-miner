@@ -22,9 +22,10 @@ from review_miner.config import (
 )
 from review_miner.db import StorageError, connect
 from review_miner.detect import build_rules, run_detect
+from review_miner.evaluate import evaluate, format_evaluation
 from review_miner.github import GitHubClient, GitHubError
 from review_miner.http_cache import HttpCache
-from review_miner.labels import LabelError, export_sample
+from review_miner.labels import LabelError, export_sample, import_labels
 from review_miner.rules import build_category_rules, run_rules
 from review_miner.status import NO_DATA, summarize
 
@@ -159,6 +160,19 @@ def build_parser() -> argparse.ArgumentParser:
     methods = classify.add_mutually_exclusive_group(required=True)
     methods.add_argument(
         "--rules", action="store_true", help="use the regex rules of config.yaml"
+    )
+    importer = commands.add_parser(
+        "import-labels", help="store the human labels of a filled-in CSV (offline)"
+    )
+    importer.add_argument(
+        "file",
+        type=Path,
+        nargs="?",
+        default=Path("data/labels/sample.csv"),
+        help="CSV from export-sample (default: data/labels/sample.csv)",
+    )
+    commands.add_parser(
+        "evaluate", help="compare the rule-based labels with the human labels (offline)"
     )
     return parser
 
@@ -312,6 +326,33 @@ def classify_command(config: dict[str, Any]) -> int:
     return 0
 
 
+def import_labels_command(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """Store the human labels (no database file is created)."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        summary = import_labels(conn, args.file)
+    print(
+        f"{summary.imported} labels imported (of them {summary.noise} noise), "
+        f"{summary.skipped_empty} skipped (empty); "
+        f"{summary.changed} marked as changed by hand"
+    )
+    return 0
+
+
+def evaluate_command(config: dict[str, Any]) -> int:
+    """Print how well the rules agree with the human labels."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        print(format_evaluation(evaluate(conn)))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a command and return the exit code.
 
@@ -335,6 +376,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return export_sample_command(config, args)
         if args.command == "classify":
             return classify_command(config)
+        if args.command == "import-labels":
+            return import_labels_command(config, args)
+        if args.command == "evaluate":
+            return evaluate_command(config)
     except (ConfigError, GitHubError, StorageError, LabelError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

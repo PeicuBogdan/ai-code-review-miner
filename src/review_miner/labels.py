@@ -1,4 +1,4 @@
-"""Export a sample of comments for manual labelling (import of the labels comes later).
+"""Export a sample of comments for manual labelling, and import the labels back.
 
 The sample is stratified by repository and made of *distinct* comments: templated reviews
 ("the diff is still way too big") would otherwise fill it with copies. The CSV never contains
@@ -7,13 +7,15 @@ Comment text comes from GitHub and is untrusted: it is only written into files a
 """
 
 import csv
+import io
 import random
 import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from review_miner.taxonomy import DESCRIPTIONS
+from review_miner.db import upsert, utc_now
+from review_miner.taxonomy import DESCRIPTIONS, is_category
 
 # A human-only label: "not real feedback" (a command, a thank-you, an off-topic reply).
 # It is not a taxonomy category, so rules and the LLM can never produce it.
@@ -39,7 +41,7 @@ _FORMULA_START = ("=", "+", "-", "@")
 
 
 class LabelError(Exception):
-    """A labelling file cannot be written or read. The message says what to do."""
+    """A labelling file cannot be written, read or used. The message says what to do."""
 
 
 @dataclass(frozen=True)
@@ -161,4 +163,94 @@ def export_sample(
         guide_path=guide_path,
         distinct=sum(len(rows) for rows in by_repo.values()),
         per_repo={repo: len(rows) for repo, rows in chosen.items()},
+    )
+
+
+CHANGED_MARK = "changed by me"  # in `note`: the human corrected a pre-filled label
+
+
+@dataclass(frozen=True)
+class ImportSummary:
+    """What import_labels stored."""
+
+    imported: int
+    noise: int  # of the imported rows, labelled `noise`
+    skipped_empty: int
+    changed: int  # imported rows whose note says the pre-filled label was changed
+
+
+def _read_label_rows(path: Path) -> list[dict[str, str]]:
+    """The CSV rows. Excel in some locales saves with ';' instead of ','."""
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            text = handle.read()
+    except FileNotFoundError:
+        raise LabelError(f"labels file not found: {path}") from None
+    except UnicodeDecodeError:
+        raise LabelError(
+            f"{path} is not UTF-8. In Excel use 'Save as: CSV UTF-8'."
+        ) from None
+    except OSError as error:
+        raise LabelError(f"cannot read {path}: {error}") from error
+    header = text.splitlines()[0] if text.strip() else ""
+    delimiter = ";" if header.count(";") > header.count(",") else ","
+    reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter)
+    missing = {"source", "source_id", "label"} - set(reader.fieldnames or ())
+    if missing:
+        raise LabelError(f"{path}: missing column(s): {', '.join(sorted(missing))}")
+    return list(reader)
+
+
+def import_labels(conn: sqlite3.Connection, path: Path) -> ImportSummary:
+    """Store the human labels of a CSV written by export_sample (method='human').
+
+    Everything is checked first and nothing is written if any row is wrong. An empty
+    label skips the row; `noise` is accepted (a human-only label); re-importing updates.
+    """
+    known = {
+        (r["source"], r["source_id"])
+        for r in conn.execute("SELECT source, source_id FROM human_feedback")
+    }
+    labels: dict[tuple[str, int], str] = {}
+    skipped = changed = 0
+    for number, row in enumerate(_read_label_rows(path), start=2):  # row 1 = header
+        label = (row.get("label") or "").strip().lower()
+        if not label:
+            skipped += 1
+            continue
+        if label != NOISE_LABEL and not is_category(label):
+            raise LabelError(f"row {number}: unknown label {label!r} (see GUIDE.md)")
+        source = (row.get("source") or "").strip()
+        try:
+            source_id = int((row.get("source_id") or "").strip())
+        except ValueError:
+            raise LabelError(f"row {number}: source_id is not a number") from None
+        if (source, source_id) not in known:
+            raise LabelError(
+                f"row {number}: {source} {source_id} is not a stored human comment"
+            )
+        if (source, source_id) in labels:
+            raise LabelError(f"row {number}: {source} {source_id} appears twice")
+        labels[(source, source_id)] = label
+        if CHANGED_MARK in (row.get("note") or "").lower():
+            changed += 1
+
+    now = utc_now()
+    key = ("source", "source_id", "method", "prompt_version")
+    with conn:
+        for (source, source_id), label in labels.items():
+            row = {
+                "source": source,
+                "source_id": source_id,
+                "method": "human",
+                "prompt_version": "",
+                "category": label,
+                "created_at": now,
+            }
+            upsert(conn, "classifications", row, key)
+    return ImportSummary(
+        imported=len(labels),
+        noise=sum(label == NOISE_LABEL for label in labels.values()),
+        skipped_empty=skipped,
+        changed=changed,
     )
