@@ -132,6 +132,11 @@ content changed are charged.
 (100 + 100 + 85) and 636 human feedback comments after filtering. The AI PR counts per repository
 matched GitHub's own search results (249 / 2,997 / 82 by author or marker).
 
+Four noise filters added afterwards (commit `fec58db`) remove 66 more comments: merge-conflict
+commands to the agent (16), `/ba-g` CI overrides (25), "LGTM ... unrelated" (2) and "Accepted"
+replies to bot review comments (23). That leaves **570** human feedback comments, the number used
+by classification and the report.
+
 **Known limits.**
 - A signal can be removed afterwards (an edited PR body, a renamed branch), so the AI PR count is a
   lower bound.
