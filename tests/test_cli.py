@@ -37,6 +37,14 @@ def test_check_config_reports_missing_token(
     assert "MAX_COST_USD: 2.00" in out
 
 
+def test_check_config_shows_repos_and_window(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_check(root)
+    out = capsys.readouterr().out
+    assert "repos: 3 | window 2026-08-01..2026-11-05 | max 100 AI PRs/repo" in out
+
+
 def test_check_config_never_prints_secret_values(
     root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

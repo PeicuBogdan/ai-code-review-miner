@@ -56,6 +56,12 @@ def check_config(config_path: Path) -> int:
     print(
         f"prices: checked {pricing.get('checked_on', 'unknown')}, verified by a human: {verified}"
     )
+    collection = config["collection"]
+    print(
+        f"repos: {len(config['repos'])} | "
+        f"window {collection['since']}..{collection['until']} | "
+        f"max {collection['max_ai_prs_per_repo']} AI PRs/repo"
+    )
     print(
         f"GITHUB_TOKEN: {_state(env.github_token, 'M1')} | "
         f"ANTHROPIC_API_KEY: {_state(env.anthropic_api_key, 'M2')} | "

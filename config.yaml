@@ -20,3 +20,43 @@ pricing:                         # USD per 1M tokens
 
 budget:
   default_max_cost_usd: 2.0      # MAX_COST_USD in the environment overrides this
+
+github:
+  api_url: https://api.github.com
+  api_version: "2022-11-28"      # X-GitHub-Api-Version; "2026-03-10" also exists (upgrade after reading its changelog)
+  per_page: 100
+  timeout_s: 30
+  max_retries: 5
+
+storage:
+  db_path: data/review_miner.sqlite
+  http_cache_path: data/http_cache.sqlite   # disposable: rebuilding the DB from it costs ~0 rate limit (304s)
+
+collection:
+  since: "2026-08-01"            # PR created_at window, inclusive
+  until: "2026-11-05"            # >= 30 days before collecting, so slow PRs have finished
+  max_ai_prs_per_repo: 100       # the newest AI PRs in the window get details (~7 requests each)
+
+repos:                           # verified 2026-12-05 with read-only gh calls (see the M1 plan)
+  - dotnet/runtime               # Copilot coding agent, C#, MEMBER reviewers
+  - github/gh-aw                 # Copilot coding agent, Go, maintainer steers the agent
+  - dotnet/fsharp                # Claude Code (PR body marker), F#, PRs opened by humans
+
+detection:
+  agents:                        # case-insensitive; any match marks the PR as AI-written
+    copilot:
+      author_logins: ["Copilot", "copilot-swe-agent[bot]"]
+      branch_prefixes: ["copilot/"]
+      body_markers: []
+    claude:
+      author_logins: []
+      branch_prefixes: []
+      body_markers: ["Generated with [Claude Code]", "Generated with Claude Code"]
+  extra_bot_logins: ["CLAassistant"]   # bots whose GitHub type is "User"
+
+feedback:
+  ignore_patterns:               # Python regex, case-insensitive, searched in the stripped body -> is_noise = 1
+    - '^/azp run\b'                                 # CI trigger commands
+    - '^@\S+\s+run\b'                               # "@bugbot run", "@copilot run pr-finisher skill"
+    - '^(lgtm|thanks?|thank you|\+1)[\s.!]*$'       # pure acknowledgements only
+    - '^(fixed|addressed|done) in [0-9a-f]{7,40}\b' # agent replies posted from a human account

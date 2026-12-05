@@ -24,6 +24,31 @@ VALID: dict[str, Any] = {
         "models": {"m1": {"input": 0.1, "output": 0.5}},
     },
     "budget": {"default_max_cost_usd": 2.0},
+    "github": {
+        "api_url": "https://api.example.com",
+        "api_version": "2022-11-28",
+        "per_page": 100,
+        "timeout_s": 30,
+        "max_retries": 5,
+    },
+    "storage": {"db_path": "data/a.sqlite", "http_cache_path": "data/b.sqlite"},
+    "collection": {
+        "since": "2026-08-01",
+        "until": "2026-11-05",
+        "max_ai_prs_per_repo": 100,
+    },
+    "repos": ["owner/name", "other/repo"],
+    "detection": {
+        "agents": {
+            "copilot": {
+                "author_logins": ["Copilot"],
+                "branch_prefixes": [],
+                "body_markers": [],
+            }
+        },
+        "extra_bot_logins": ["SomeBot"],
+    },
+    "feedback": {"ignore_patterns": [r"^lgtm\b"]},
 }
 
 
@@ -72,7 +97,20 @@ def test_top_level_must_be_a_mapping(tmp_path: Path) -> None:
         load_config(write_yaml(tmp_path / "list.yaml", ["a", "b"]))
 
 
-@pytest.mark.parametrize("section", ["llm", "pricing", "budget"])
+@pytest.mark.parametrize(
+    "section",
+    [
+        "llm",
+        "pricing",
+        "budget",
+        "github",
+        "storage",
+        "collection",
+        "repos",
+        "detection",
+        "feedback",
+    ],
+)
 def test_missing_section_names_the_section(section: str) -> None:
     config = make_config()
     del config[section]
@@ -108,6 +146,60 @@ def test_bad_confidence_threshold_is_rejected(bad: Any) -> None:
 def test_verified_by_human_must_be_boolean() -> None:
     with pytest.raises(ConfigError, match="verified_by_human"):
         validate_config(make_config(**{"pricing.verified_by_human": "no"}))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"github.api_url": "http://api.example.com"}, "https://"),
+        ({"github.api_url": "https://"}, "with a host"),
+        ({"github.api_url": "https://api.example.com/"}, "must not end with"),
+        ({"github.api_version": ""}, "github.api_version"),
+        ({"github.per_page": 0}, "github.per_page"),
+        ({"github.per_page": 101}, "github.per_page"),
+        ({"github.per_page": True}, "github.per_page"),
+        ({"github.timeout_s": 0}, "github.timeout_s"),
+        ({"github.max_retries": -1}, "github.max_retries"),
+        ({"storage.db_path": ""}, "storage.db_path"),
+        ({"storage.http_cache_path": 5}, "storage.http_cache_path"),
+        ({"collection.since": "08/01/2026"}, "collection.since"),
+        ({"collection.since": 20260801}, "collection.since"),
+        ({"collection.until": None}, "collection.until"),
+        ({"collection.since": "2026-12-01"}, "must not be after"),
+        ({"collection.max_ai_prs_per_repo": 0}, "max_ai_prs_per_repo"),
+        ({"repos": []}, "repos"),
+        ({"repos": "owner/name"}, "repos"),
+        ({"repos": ["no-slash"]}, "owner/name"),
+        ({"repos": ["a/b/c"]}, "owner/name"),
+        ({"repos": ["a/b", "A/B"]}, "duplicate"),
+        ({"detection.agents": {}}, "at least one agent"),
+        ({"detection.agents": {"x": "oops"}}, "detection.agents.x"),
+        (
+            {"detection.agents": {"x": {"author_logins": ["a"]}}},
+            "detection.agents.x.branch_prefixes",
+        ),
+        (
+            {
+                "detection.agents": {
+                    "x": {
+                        "author_logins": [],
+                        "branch_prefixes": [],
+                        "body_markers": [],
+                    }
+                }
+            },
+            "at least one non-empty",
+        ),
+        ({"detection.extra_bot_logins": "bot"}, "extra_bot_logins"),
+        ({"feedback.ignore_patterns": ["("]}, "invalid regex '('"),
+        ({"feedback.ignore_patterns": [5]}, "ignore_patterns"),
+    ],
+)
+def test_bad_collection_settings_are_rejected(
+    change: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ConfigError, match=re.escape(message)):
+        validate_config(make_config(**change))
 
 
 def test_env_settings_are_read_from_the_given_mapping() -> None:

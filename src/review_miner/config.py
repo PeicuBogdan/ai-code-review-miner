@@ -1,14 +1,28 @@
 """Load and validate config.yaml and the secret settings from the environment."""
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
-REQUIRED_SECTIONS = ("llm", "pricing", "budget")
+REQUIRED_SECTIONS = (
+    "llm",
+    "pricing",
+    "budget",
+    "github",
+    "storage",
+    "collection",
+    "detection",
+    "feedback",
+)
+AGENT_RULE_KEYS = ("author_logins", "branch_prefixes", "body_markers")
+REPO_NAME = re.compile(r"[\w.-]+/[\w.-]+")
 
 
 class ConfigError(Exception):
@@ -46,6 +60,110 @@ def _check_number(value: Any, name: str, *, minimum: float, allow_equal: bool) -
     too_small = value < minimum if allow_equal else value <= minimum
     if too_small:
         raise ConfigError(f"{name} is out of range, got {value!r}")
+
+
+def _check_int(
+    value: Any, name: str, *, minimum: int, maximum: int | None = None
+) -> None:
+    """Require an integer (not bool) in [minimum, maximum]."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConfigError(f"{name} must be an integer, got {value!r}")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise ConfigError(f"{name} is out of range, got {value!r}")
+
+
+def _check_text(value: Any, name: str) -> None:
+    """Require a non-empty string."""
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{name} must be a non-empty string")
+
+
+def _check_text_list(value: Any, name: str) -> None:
+    """Require a list of non-empty strings (the list itself may be empty)."""
+    if not isinstance(value, list):
+        raise ConfigError(f"{name} must be a list, got {value!r}")
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError(f"{name} items must be non-empty strings, got {item!r}")
+
+
+def _validate_github(github: Mapping[str, Any]) -> None:
+    _check_text(github.get("api_url"), "github.api_url")
+    url = urlparse(github["api_url"])
+    if url.scheme != "https" or not url.netloc:
+        raise ConfigError("github.api_url must be an https:// URL with a host")
+    if github["api_url"].endswith("/"):
+        raise ConfigError("github.api_url must not end with '/'")
+    _check_text(github.get("api_version"), "github.api_version")
+    _check_int(github.get("per_page"), "github.per_page", minimum=1, maximum=100)
+    _check_number(
+        github.get("timeout_s"), "github.timeout_s", minimum=0, allow_equal=False
+    )
+    _check_int(github.get("max_retries"), "github.max_retries", minimum=0)
+
+
+def _validate_storage(storage: Mapping[str, Any]) -> None:
+    _check_text(storage.get("db_path"), "storage.db_path")
+    _check_text(storage.get("http_cache_path"), "storage.http_cache_path")
+
+
+def _parse_date(value: Any, name: str) -> date:
+    """Parse an ISO date (YYYY-MM-DD) given as a quoted string."""
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise ConfigError(
+            f'{name} must be a quoted ISO date like "2026-08-01", got {value!r}'
+        ) from None
+
+
+def _validate_collection(collection: Mapping[str, Any]) -> None:
+    since = _parse_date(collection.get("since"), "collection.since")
+    until = _parse_date(collection.get("until"), "collection.until")
+    if since > until:
+        raise ConfigError("collection.since must not be after collection.until")
+    _check_int(
+        collection.get("max_ai_prs_per_repo"),
+        "collection.max_ai_prs_per_repo",
+        minimum=1,
+    )
+
+
+def _validate_repos(repos: Any) -> None:
+    if not isinstance(repos, list) or not repos:
+        raise ConfigError("repos must be a non-empty list of 'owner/name'")
+    for repo in repos:
+        if not isinstance(repo, str) or not REPO_NAME.fullmatch(repo):
+            raise ConfigError(f"repos: '{repo}' is not in the form owner/name")
+    if len({repo.lower() for repo in repos}) != len(repos):
+        raise ConfigError("repos contains a duplicate entry")
+
+
+def _validate_detection(detection: Mapping[str, Any]) -> None:
+    agents = _require_section(detection, "agents", "detection")
+    if not agents:
+        raise ConfigError("detection.agents must define at least one agent")
+    for name, rules in agents.items():
+        where = f"detection.agents.{name}"
+        if not isinstance(rules, Mapping):
+            raise ConfigError(f"{where} must be a mapping")
+        for key in AGENT_RULE_KEYS:
+            _check_text_list(rules.get(key), f"{where}.{key}")
+        if not any(rules[key] for key in AGENT_RULE_KEYS):
+            raise ConfigError(f"{where} needs at least one non-empty rule list")
+    _check_text_list(detection.get("extra_bot_logins"), "detection.extra_bot_logins")
+
+
+def _validate_feedback(feedback: Mapping[str, Any]) -> None:
+    patterns = feedback.get("ignore_patterns")
+    _check_text_list(patterns, "feedback.ignore_patterns")
+    for pattern in patterns:
+        try:
+            re.compile(pattern, re.IGNORECASE)  # the flag detect.py will use
+        except re.error as error:
+            raise ConfigError(
+                f"feedback.ignore_patterns: invalid regex '{pattern}': {error}"
+            ) from error
 
 
 def validate_config(config: Any) -> None:
@@ -92,6 +210,13 @@ def validate_config(config: Any) -> None:
         minimum=0,
         allow_equal=False,
     )
+
+    _validate_github(config["github"])
+    _validate_storage(config["storage"])
+    _validate_collection(config["collection"])
+    _validate_repos(config.get("repos"))  # a list, so not part of REQUIRED_SECTIONS
+    _validate_detection(config["detection"])
+    _validate_feedback(config["feedback"])
 
 
 def load_config(path: Path) -> dict[str, Any]:
