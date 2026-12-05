@@ -314,3 +314,26 @@ def test_comments_of_other_repositories_stay_untouched_when_scoped(
 
     run_detect(conn, rules)
     assert conn.execute(query).fetchone()["is_noise"] == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\U0001f916 Re-reviewed all recent changes as of abc123; LGTM",
+        "  \U0001f916\U0001f575\ufe0f AI review \u2014 verify independently.",
+        "\U0001f916 [P2] String identity still changes through `Clone`",
+    ],
+)
+def test_ai_reviews_posted_from_a_human_account_are_noise(
+    rules: Rules, body: str
+) -> None:
+    assert is_noise(body, rules) is True
+
+
+def test_robot_emoji_later_in_a_comment_is_still_feedback(rules: Rules) -> None:
+    assert is_noise("Please remove the \U0001f916 emoji from the title", rules) is False
+
+
+def test_gh_aw_bot_is_a_bot_although_github_calls_it_a_user(rules: Rules) -> None:
+    assert is_bot("gh-aw-bot", "User", rules) is True
+    assert is_bot("pelikhan", "User", rules) is False

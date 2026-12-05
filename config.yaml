@@ -52,7 +52,7 @@ detection:
       author_logins: []
       branch_prefixes: []
       body_markers: ["Generated with [Claude Code]", "Generated with Claude Code"]
-  extra_bot_logins: ["CLAassistant"]   # bots whose GitHub type is "User"
+  extra_bot_logins: ["CLAassistant", "gh-aw-bot"]   # bots whose GitHub type is "User"
 
 feedback:
   ignore_patterns:               # Python regex, case-insensitive, searched in the stripped body -> is_noise = 1
@@ -60,3 +60,4 @@ feedback:
     - '^@\S+\s+run\b'                               # "@bugbot run", "@copilot run pr-finisher skill"
     - '^(lgtm|thanks?|thank you|\+1)[\s.!]*$'       # pure acknowledgements only
     - '^(fixed|addressed|done) in [0-9a-f]{7,40}\b' # agent replies posted from a human account
+    - '^\s*🤖'                                      # AI reviews posted from a human account (dotnet/fsharp)
