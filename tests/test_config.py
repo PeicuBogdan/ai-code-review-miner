@@ -231,7 +231,17 @@ def test_real_environment_is_hidden_from_tests() -> None:
     assert "ANTHROPIC_API_KEY" not in os.environ
 
 
+SECRET_PATTERN = re.compile(r"ghp_|gho_|github_pat_|sk-ant-")
+
+
 @pytest.mark.parametrize("name", ["config.yaml", ".env.example"])
 def test_committed_files_contain_no_secret_patterns(root: Path, name: str) -> None:
     text = (root / name).read_text(encoding="utf-8")
-    assert not re.search(r"ghp_|gho_|github_pat_|sk-ant-", text)
+    assert not SECRET_PATTERN.search(text)
+
+
+def test_recorded_fixtures_contain_no_secret_patterns(root: Path) -> None:
+    paths = [p for p in sorted((root / "tests" / "fixtures").rglob("*")) if p.is_file()]
+    assert paths, "expected recorded fixtures under tests/fixtures"
+    for path in paths:
+        assert not SECRET_PATTERN.search(path.read_text(encoding="utf-8")), path.name

@@ -1,0 +1,98 @@
+[
+  {
+    "base": {
+      "repo": {
+        "full_name": "dotnet/runtime",
+        "id": 210716005
+      }
+    },
+    "body": "Thanks for asking me to work on this. I will get started on it and keep this PR's description up to date as I form a plan and make progress.\n\n> ----\n> \n> *This section details on the original issue you should resolve*\n> \n> <issue_title>Assert failure: !th.IsNull()</issue_title>\n> <issue_description>## Build Information\r\n> Build: https://dev.azure.com/dnceng-public/cbb18261-c48f-4abb-8651-8cdcb5474649/_build/results?buildId=1654712\r\n> Build error leg or test failing: OutOfProcessTest.JIT/Regression_3/DevDiv_461649/DevDiv_461649/DevDiv_461649.cmd\r\n> <!-- Error message template  -->\r\n> ## Error Message\r\n> \r\n> Fill the error message using [step by step known issues guidance](https://github.com/dotnet/arcade/blob/main/Documentation/Build%20Analysis/KnownIssueJsonStepByStep.md).\r\n> \r\n> <!-- Use ErrorMessage for String.Contains matches. Use ErrorPattern for regex matches (single line/no backtracking). Set BuildRetry to `true` to retry builds with this error. Set ExcludeConsoleLog to `true` to skip helix logs analysis. -->\r\n> \r\n> ```json\r\n> {\r\n>   \"ErrorMessage\": \"Failed test: OutOfProcessTest.JIT/Regression_3/DevDiv_461649/DevDiv_461649/DevDiv_461649.cmd\",\r\n>   \"BuildRetry\": false,\r\n>   \"ExcludeConsoleLog\": false\r\n> }\r\n> ```\r\n> \r\n> <!-- Known issue validation start -->\r\n>  ### Known issue validation\r\n> **Build: :mag_right:** https://dev.azure.com/dnceng-public/public/_build/results?buildId=1654712\r\n> **Error message validated:** `[Failed test: OutOfProcessTest.JIT/Regression_3/DevDiv_461649/DevDiv_461649/DevDiv_461649.cmd`]\r\n> **Result validation:** :x: Known issue did not match with the provided build.\r\n> **Validation performed at:** 10/30/2026 1:07:04 AM UTC\r\n> <!-- Known issue validation end -->\r\n> <!--Known issue error report start -->\r\n> \r\n> ### Report\r\n> #### Summary\r\n> |24-Hour Hit Count|7-Day Hit Count|1-Month Count|\r\n> |---|---|---|\r\n> |0|0|0|\r\n> <!--Known issue error report end --></issue_description>\n> - Closes dotnet/runtime#136674\n> \n> <agent_instructions>Re: also fails in https://github.com/dotnet/runtime/pull/135794\n> \n> **What fails**\n> \n> On x86 (non-Unix), `ResolveWorker` builds a resolve stub for a virtual or interface call. The stub needs the number of stack bytes the callee pops, so it calls `pMD->SizeOfArgStack()` on the method from the dispatch token. That call walks the method signature. For a value-type parameter or return it needs the type layout already loaded, because it runs under `ENABLE_FORBID_GC_LOADER_USE`. Otherwise `!th.IsNull()` asserts.\n> \n> **Why it started**\n> \n> Before #135805, the R2R caller's fixups loaded those types. Now `ExternalMethodFixupWorker` calls `PrepareForUseAsAVirtualCallTargetOfANativeImage(pGCRefMap)`. For a plain instance method with an import map, it only stores the map via `SetGCRefMap` and returns. So the method has a map but its value types may be unloaded.\n> \n> **The fix**\n> \n> The x86 GCRefMap already encodes the stack-pop size. The runtime already trusts it for the same purpose in `UpdateRegDisplay_Impl` (via `CbStackPopUsingGCRefMap`). For non-vararg methods, `CbStackPop()` equals `SizeOfArgStack()`.\n> \n> ```cpp\n> PTR_BYTE pGCRefMap = pMD->FindGCRefMap(objectType, true /* isDispatch */);\n> if (pGCRefMap != NULL)\n> {\n>     GCRefMapDecoder decoder(pGCRefMap);\n>     stackArgumentsSize = decoder.ReadStackPop() * sizeof(TADDR);\n> }\n> else\n> {\n>     ENABLE_FORBID_GC_LOADER_USE_IN_THIS_SCOPE();\n>     stackArgumentsSize = pMD->SizeOfArgStack();   // unchanged fallback\n> }\n> ```\n> \n> - It uses the same lookup `StubDispatchFrame` uses for GC scanning.\n> - Nothing is loaded and the scope isn't relaxed. It also adds `#include \"gcrefmap.h\"`, and it stays inside the existing x86 `#if`.\n> - The fallback should be safe. As far as I can tell from reading, preparation skips the load only when it stores a shareable map. Generic methods and methods that need a hidden generic argument are fully prepared. I haven't confirmed that.\n> \n> </agent_instructions>\n> \n> ## Comments on the Issue (you are @copilot in this section)\n> \n> <comments>\n> <comment_new><author>@jkotas</author><body>\n> Regression likely caused by https://github.com/dotnet/runtime/pull/135806 cc @davidwrighton </body></comment_new>\n> </comments>\n- Fixes #136674",
+    "closed_at": "2026-11-11T12:31:45Z",
+    "created_at": "2026-11-04T00:08:27Z",
+    "draft": false,
+    "head": {
+      "ref": "copilot/fix-assert-failure-th-isnull"
+    },
+    "html_url": "https://github.com/dotnet/runtime/pull/136949",
+    "id": 5146508322,
+    "labels": [
+      {
+        "name": "area-VM-coreclr"
+      }
+    ],
+    "merged_at": "2026-11-11T12:31:45Z",
+    "number": 136949,
+    "state": "closed",
+    "title": "Fix assert failure for null check on thread",
+    "updated_at": "2026-11-11T21:06:34Z",
+    "user": {
+      "login": "Copilot",
+      "type": "Bot"
+    }
+  },
+  {
+    "base": {
+      "repo": {
+        "full_name": "dotnet/runtime",
+        "id": 210716005
+      }
+    },
+    "body": "Fixes #137039\r\n\r\n## Problem\r\n\r\n`OleDbParameterCollection` is an `IList` (through `DbParameterCollection`). The documentation of [`IList.RemoveAt`](https://learn.microsoft.com/dotnet/api/system.collections.ilist.removeat) lists `ArgumentOutOfRangeException` for an index that is not valid (\"`index` is not a valid index in the IList\"). `OleDbParameterCollection.RemoveAt(int)` instead threw `IndexOutOfRangeException` (through `RangeCheck`), which is not a subclass of it, so a `catch (ArgumentOutOfRangeException)` written against the documented contract did not catch it. `Insert(-1, ...)` on the same collection already throws `ArgumentOutOfRangeException`, so the collection was inconsistent with itself.\r\n\r\n## Change\r\n\r\n`RemoveAt(int)` now throws `ArgumentOutOfRangeException` for an index outside `0..Count-1`, with `ParamName == \"index\"`, `ActualValue` set to the index, and the same message as before (\"Invalid index {0} for this OleDbParameterCollection with Count={2}.\"). Nothing else changes: the indexer, `RemoveAt(string)` and the other members keep using `RangeCheck`/`IndexOutOfRangeException`, and tests pin that.\r\n\r\nThe scope is deliberately one method. The indexer getter has the same shape, but its documentation is a separate question and I would rather not widen a compatibility-sensitive change.\r\n\r\n## Compatibility\r\n\r\nThis is a behavior change: code that catches `IndexOutOfRangeException` around `OleDbParameterCollection.RemoveAt(int)` will no longer catch it. I believe the old behavior is inherited from .NET Framework, and `SqlParameterCollection` has the same pattern, so I raised it as an issue first (#137039) and am sending this as a draft until maintainers say whether they want it. If the answer is \"by design\", I will close this and propose a documentation note instead. The new tests are skipped on .NET Framework, which keeps the old exception type.\r\n\r\n## Tests\r\n\r\n`OleDbParameterCollectionTests` is new and needs no OLE DB provider (a command and its parameters can be created without a connection), so it runs wherever the OleDb tests are built:\r\n\r\n- valid indexes (first, middle, last, only item) remove just that parameter and detach it;\r\n- invalid indexes (empty collection with 0/-1/`int.MinValue`/`int.MaxValue`; two items with 2/3/-1/`int.MaxValue`) throw `ArgumentOutOfRangeException` with the right `ParamName` and `ActualValue` and leave the collection unchanged;\r\n- the message names the collection and its count;\r\n- the same behavior through `IList` and `DbParameterCollection`;\r\n- unchanged behavior is pinned: `RemoveAt(string)` for a missing name and the indexer still throw `IndexOutOfRangeException`.\r\n\r\nThe first commit adds the tests and fails against the old code; the second makes them pass.\r\n\r\n**I have not run these tests locally, and CI has not run them yet.** Building dotnet/runtime's library tests needs a CoreCLR build, which my environment cannot do (no C++ toolchain). The PR is now ready for review, but the full build and test pipelines still need a maintainer to start them on this fork-based PR. I checked the code by reading it against the surrounding sources only; please run the pipelines, and until a green run exists, please treat the tests as unverified and tell me if anything fails to compile.\r\n\r\n## How this was found\r\n\r\nFound by [pengdows.AdoNetApiTest.conformance](https://github.com/pengdows/pengdows.AdoNetApiTest.conformance), an xUnit conformance suite for ADO.NET providers that checks the documented `System.Data.Common` contract (forked from mysql-net/AdoNetApiTest). Its tests `ParameterCollection_RemoveAt_zero_throws_when_empty` and `ParameterCollection_RemoveAt_negative_one_throws` failed for `System.Data.OleDb`. The reproduction in #137039 needs no database.\r\n",
+    "closed_at": null,
+    "created_at": "2026-11-05T19:59:39Z",
+    "draft": false,
+    "head": {
+      "ref": "oledb-parametercollection-removeat-argumentoutofrange"
+    },
+    "html_url": "https://github.com/dotnet/runtime/pull/137041",
+    "id": 5177851146,
+    "labels": [
+      {
+        "name": "area-System.Collections"
+      },
+      {
+        "name": "community-contribution"
+      }
+    ],
+    "merged_at": null,
+    "number": 137041,
+    "state": "open",
+    "title": "System.Data.OleDb: throw ArgumentOutOfRangeException from OleDbParameterCollection.RemoveAt(int)",
+    "updated_at": "2026-11-05T20:04:17Z",
+    "user": {
+      "login": "alaricd",
+      "type": "User"
+    }
+  },
+  {
+    "base": {
+      "repo": {
+        "full_name": "dotnet/runtime",
+        "id": 210716005
+      }
+    },
+    "body": "Seeds the documentation port for `System.Runtime.Intrinsics.Wasm.PackedSimd`, the last remaining intrinsics class with undocumented members tracked by #88574. All other Vector/Arm/x86 APIs from the .NET 8.0 batch are already ported; the Wasm APIs were flagged as advanced and shipped without docs.\n\nEach member summary now follows the same shape as the ported Arm/x86 docs -- the C intrinsic prototype on the first `<para>`, and the WASM instruction on the second:\n\n```csharp\n/// <summary>\n///   <para>v128_t wasm_i8x16_splat (int8_t a)</para>\n///   <para>i8x16.splat : [i32] -> [v128]</para>\n/// </summary>\n```\n\nThe C prototypes come from `wasm_simd128.h`. The instruction line matches the WebAssembly SIMD spec: the mnemonic, its immediate operands (`laneidx`, `memarg`), and the stack transition. The three unsigned `i64x2` comparisons (`lt_u`/`le_u`/`gt_u`) have no corresponding `wasm_*` intrinsic, so they carry only the instruction line.\n\nThis seeds the runtime-side `///` comments; the dotnet-api-docs XML is generated from these via the mddocs flow.\n\n> [!NOTE]\n> This PR description and the doc-comment text were drafted with GitHub Copilot.\r\n",
+    "closed_at": "2026-07-24T22:33:10Z",
+    "created_at": "2026-07-24T14:19:01Z",
+    "draft": false,
+    "head": {
+      "ref": "tannergooding-silver-engine"
+    },
+    "html_url": "https://github.com/dotnet/runtime/pull/131322",
+    "id": 4125413989,
+    "labels": [
+      {
+        "name": "area-System.Runtime"
+      }
+    ],
+    "merged_at": "2026-07-24T22:33:10Z",
+    "number": 131322,
+    "state": "closed",
+    "title": "Seed doc comments for WASM PackedSimd intrinsics",
+    "updated_at": "2026-08-26T08:52:59Z",
+    "user": {
+      "login": "tannergooding",
+      "type": "User"
+    }
+  }
+]
