@@ -14,13 +14,14 @@ checks) that stop them at the source.
 |---|---|---|
 | M0 | Repo setup, config loader, CLI skeleton, CI | done |
 | M1 | Collect PRs, reviews, comments and commits from GitHub into SQLite | done |
-| M2 | Classify feedback (regex rules + optional LLM, checked against hand-made labels) | planned |
+| M2 | Classify feedback (regex rules + optional LLM, checked against reviewed labels) | rules and evaluation done, LLM planned |
 | M3 | Metrics and report: top recurring problems | planned |
 | M4 | Proposed pipeline fixes: rules files and CI checks | planned |
 | M5 | Before/after experiment on a small Spring Boot project | planned |
 
-M0 and M1 exist today. Commands: `check-config`, `collect`, `detect`, `status`
-(see [Collecting data](#collecting-data-m1)).
+M0, M1 and the rule-based part of M2 exist today. Commands: `check-config`, `collect`, `detect`,
+`status` (see [Collecting data](#collecting-data-m1)), `export-sample`, `classify --rules`,
+`import-labels` and `evaluate` (see [Classification](#classification-m2)).
 
 ## Quickstart
 
@@ -141,6 +142,59 @@ matched GitHub's own search results (249 / 2,997 / 82 by author or marker).
 - Some AI-written reviews and agent commands from human accounts still get through (for example
   "@copilot resolve the merge conflicts"); the classification step (M2) is where they are handled.
 - GitHub lists at most 250 commits per PR; longer PRs are logged with a warning.
+
+## Classification (M2)
+
+Each human comment gets one of 11 categories: `missing_tests`, `error_handling`, `correctness`,
+`ignores_convention`, `scope_creep`, `dead_or_duplicate_code`, `readability_docs`, `security`,
+`ci_failure`, `question` and `other` (descriptions in [taxonomy.py](src/review_miner/taxonomy.py)).
+So far this is the rule-based part; an optional LLM classifier is planned.
+
+```
+uv run review-miner classify --rules      # label every stored comment with the regex rules (offline)
+uv run review-miner export-sample         # 20 distinct comments per repository -> data/labels/sample.csv
+uv run review-miner import-labels         # read the filled-in CSV as human labels
+uv run review-miner evaluate              # how well do the rules agree with the human labels?
+```
+
+**The rules** are regular expressions per category in the `classification.rules` section of
+[config.yaml](config.yaml). The order is the priority: the first category with a matching pattern
+wins, and the winning pattern is stored so every label can be explained. A comment that no rule
+matches stays unlabelled; it is never guessed as `other`. Code blocks and quoted lines are ignored.
+
+**How the labels were made.** `export-sample` picks 60 comments (20 per repository, seed 42) from
+the distinct comments (copies of templated reviews are removed first). The CSV does not show the
+rules' guess. The labels were pre-filled with ChatGPT, and the author then reviewed all of them row
+by row and changed 3. So they are LLM-assisted and human-reviewed, not fully hand-made. A human-only
+label `noise` marks "not real feedback" (a command, a thank-you); noise rows are left out of every
+accuracy number and reported on their own.
+
+**Blind evaluation.** The rules were written from general review language, without access to the
+labels, and committed (`a9dbd57`) before the labels were imported. The numbers below are the first
+measurement of those frozen rules.
+
+| First evaluation (59 labels, 1 row left empty) | |
+|---|---|
+| Noise rows (not real feedback) | 18 of 59 (31%) |
+| Real comments evaluated | 41 |
+| Coverage: a rule matched | 28 of 41 (68%) |
+| Precision on the matched comments | 16 of 28 (57%) |
+| Accuracy, no match counted as `other` | 19 of 41 (46%) |
+
+The 46% is an honest baseline for blind regex rules, not a polished result. It is the number to
+beat, and it is what an LLM classifier has to improve on. What the table shows:
+
+- Rules fire on about two thirds of real comments, and a bit more than half of those are right.
+- `scope_creep` works best (86% precision). `readability_docs` is the weakest (0% precision), and
+  `correctness` catches only 1 of 6 (17% recall): it is the broadest category and the hardest one
+  to describe with keywords.
+- 31% of the sample is noise that the M1 filters let through (likely candidates for new filters:
+  AI-written reviews and replies to bot reviews). On 7 of those 18 a rule still matched a category.
+
+**Limits.** 41 evaluated comments are few: one comment moves a percentage by about 2 points, so read
+the numbers as a rough level, not as exact values. The sample is stratified by repository, not
+random over all comments, and the labels come from one reviewer. Tuning the rules and filters
+comes next; its results will be reported separately as "after tuning", never in place of the numbers above.
 
 ## How AI is used in this project
 
