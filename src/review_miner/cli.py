@@ -24,6 +24,7 @@ from review_miner.db import StorageError, connect
 from review_miner.detect import build_rules, run_detect
 from review_miner.github import GitHubClient, GitHubError
 from review_miner.http_cache import HttpCache
+from review_miner.labels import LabelError, export_sample
 from review_miner.status import NO_DATA, summarize
 
 DEFAULT_CONFIG = Path("config.yaml")
@@ -124,6 +125,31 @@ def build_parser() -> argparse.ArgumentParser:
         type=_non_negative_int,
         default=0,
         help="also show N random human comments, to tune the noise filters",
+    )
+
+    export = commands.add_parser(
+        "export-sample",
+        help="write distinct comments to a CSV for manual labelling (offline)",
+    )
+    export.add_argument(
+        "--per-repo",
+        type=_positive_int,
+        default=20,
+        help="comments per repository (default: 20)",
+    )
+    export.add_argument(
+        "--seed", type=int, default=42, help="random seed (default: 42)"
+    )
+    export.add_argument(
+        "--out",
+        type=Path,
+        default=Path("data/labels/sample.csv"),
+        help="CSV file to write (default: data/labels/sample.csv)",
+    )
+    export.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite an existing CSV (and its labels!)",
     )
     return parser
 
@@ -239,6 +265,25 @@ def status_command(config: dict[str, Any], sample: int) -> int:
     return 0
 
 
+def export_sample_command(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """Write the labelling CSV and guide (no database file is created)."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        summary = export_sample(
+            conn, args.out, per_repo=args.per_repo, seed=args.seed, force=args.force
+        )
+    counts = ", ".join(f"{repo} {n}" for repo, n in summary.per_repo.items())
+    print(
+        f"{sum(summary.per_repo.values())} comments written to {summary.path} "
+        f"(from {summary.distinct} distinct)" + (f": {counts}" if counts else "")
+    )
+    print(f"labelling guide: {summary.guide_path}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a command and return the exit code.
 
@@ -258,7 +303,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return detect_command(config)
         if args.command == "status":
             return status_command(config, args.sample)
-    except (ConfigError, GitHubError, StorageError) as error:
+        if args.command == "export-sample":
+            return export_sample_command(config, args)
+    except (ConfigError, GitHubError, StorageError, LabelError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

@@ -14,6 +14,7 @@ from conftest import FakeResponse, FakeSession
 from review_miner import cli as cli_module
 from review_miner.cli import main, make_output_safe, run
 from review_miner.collect import RepoSummary
+from review_miner.db import connect, upsert
 
 FAKE_TOKEN = "fake-token-value-123"
 
@@ -194,6 +195,36 @@ def test_detect_and_status_without_a_database_create_nothing(
     assert cli(local_config, "status", "--sample", "3") == 0
     assert capsys.readouterr().out.count("no data yet") == 2
     assert not (tmp_path / "db.sqlite").exists()
+
+
+def test_export_sample_without_a_database_creates_nothing(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "labels" / "s.csv"
+    assert cli(local_config, "export-sample", "--out", str(out)) == 0
+    assert "no data yet" in capsys.readouterr().out
+    assert not out.exists() and not (tmp_path / "db.sqlite").exists()
+
+
+def test_export_sample_writes_the_csv_and_refuses_to_overwrite_it(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = connect(tmp_path / "db.sqlite")
+    upsert(db, "repos", {"id": 1, "full_name": "o/r"})
+    db.commit()
+    db.close()
+    out = tmp_path / "labels" / "s.csv"
+    assert cli(local_config, "export-sample", "--out", str(out)) == 0
+    assert out.exists() and (tmp_path / "labels" / "GUIDE.md").exists()
+    assert "0 comments written" in capsys.readouterr().out
+    assert cli(local_config, "export-sample", "--out", str(out)) == 1
+    assert "--force" in capsys.readouterr().err
+
+
+def test_export_sample_rejects_a_bad_per_repo(local_config: Path) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli(local_config, "export-sample", "--per-repo", "0")
+    assert exit_info.value.code == 2
 
 
 def test_commands_report_a_broken_config_with_exit_one(
