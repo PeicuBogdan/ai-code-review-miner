@@ -264,7 +264,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+def make_output_safe() -> None:
+    """Print characters the console cannot show as '?' instead of crashing.
+
+    The Windows console often uses cp1252, and GitHub comments contain emoji.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")
+
+
 def run() -> int:
     """Entry point of the installed command: load .env, then run main()."""
     load_dotenv(Path.cwd() / ".env")  # variables already set in the shell win over .env
+    make_output_safe()
     return main()

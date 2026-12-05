@@ -1,5 +1,6 @@
 """Tests for review_miner.cli (no network, no real environment)."""
 
+import io
 import os
 import sys
 from collections.abc import Callable
@@ -11,7 +12,7 @@ import yaml
 from conftest import FakeResponse, FakeSession
 
 from review_miner import cli as cli_module
-from review_miner.cli import main, run
+from review_miner.cli import main, make_output_safe, run
 from review_miner.collect import RepoSummary
 
 FAKE_TOKEN = "fake-token-value-123"
@@ -342,3 +343,22 @@ def test_unusable_database_path_exits_with_one(
     local_config.write_text(yaml.safe_dump(config), encoding="utf-8")
     assert cli(local_config, "status") == 1
     assert "cannot open database" in capsys.readouterr().err
+
+
+def test_make_output_safe_replaces_characters_the_console_cannot_show(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(
+        raw, encoding="cp1252", errors="strict"
+    )  # like a Windows console
+    monkeypatch.setattr(sys, "stdout", console)
+    with pytest.raises(UnicodeEncodeError):
+        console.write("🤖")
+        console.flush()
+    raw.seek(0)
+    raw.truncate()
+    make_output_safe()
+    print("hello 🤖 world")
+    console.flush()
+    assert raw.getvalue().strip() == b"hello ? world"
