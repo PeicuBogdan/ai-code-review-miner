@@ -61,3 +61,7 @@ feedback:
     - '^(lgtm|thanks?|thank you|\+1)[\s.!]*$'       # pure acknowledgements only
     - '^(fixed|addressed|done) in [0-9a-f]{7,40}\b' # agent replies posted from a human account
     - '^\s*🤖'                                      # AI reviews posted from a human account (dotnet/fsharp)
+    - '^@\S+\s+(please\s+)?(resolve|fix)\b.{0,30}\bmerge conflicts?\b'  # "@copilot resolve the merge conflicts"
+    - '^/ba-g\b'                                    # dotnet "build analysis green" override command
+    - '^lgtm\b.{0,60}\bunrelated\b'                 # "LGTM, the build failure is unrelated"
+    - '^accepted\b'                                 # a maintainer replying to a bot review comment
