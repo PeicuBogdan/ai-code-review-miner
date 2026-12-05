@@ -122,6 +122,22 @@ CREATE INDEX IF NOT EXISTS idx_review_comments_pr ON review_comments(pr_id);
 CREATE INDEX IF NOT EXISTS idx_issue_comments_pr ON issue_comments(pr_id);
 CREATE INDEX IF NOT EXISTS idx_pr_events_pr ON pr_events(pr_id);
 
+-- M2: one label per (comment, method). method is rules | human | llm (llm comes later);
+-- prompt_version is '' for rules and human. The effective label is human > llm > rules.
+-- (source, source_id) points at human_feedback; it is a view, so no foreign key.
+CREATE TABLE IF NOT EXISTS classifications (
+    source          TEXT NOT NULL,                  -- review_comment | issue_comment | review_body
+    source_id       INTEGER NOT NULL,
+    method          TEXT NOT NULL,
+    prompt_version  TEXT NOT NULL DEFAULT '',
+    category        TEXT NOT NULL,                  -- a taxonomy category (humans may also use 'noise')
+    confidence      REAL,                           -- llm only
+    model           TEXT,                           -- llm only
+    matched         TEXT,                           -- rules only: the pattern that decided (audit trail)
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (source, source_id, method, prompt_version)
+);
+
 -- One definition of "human feedback on an AI PR". (source, source_id) is unique: the key for M2 labels.
 DROP VIEW IF EXISTS human_feedback;
 CREATE VIEW human_feedback AS

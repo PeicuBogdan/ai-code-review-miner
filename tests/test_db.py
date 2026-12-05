@@ -84,6 +84,45 @@ def test_connect_creates_tables_view_and_version(tmp_path: Path) -> None:
     assert foreign_keys == 1
 
 
+def test_old_v1_database_gets_the_classifications_table(tmp_path: Path) -> None:
+    """A database created before M2 gains the new table without a version bump."""
+    path = tmp_path / "old.sqlite"
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE repos (id INTEGER PRIMARY KEY, full_name TEXT)")
+    raw.execute("PRAGMA user_version = 1")
+    raw.close()
+    with closing(connect(path)) as connection:
+        columns = {
+            r["name"] for r in connection.execute("PRAGMA table_info(classifications)")
+        }
+    assert {"source", "source_id", "method", "category", "matched"} <= columns
+
+
+def test_classification_key_allows_one_label_per_method(
+    conn: sqlite3.Connection,
+) -> None:
+    row = {"source": "review_comment", "source_id": 1, "category": "security"}
+    row |= {"created_at": "t"}
+    key = ("source", "source_id", "method", "prompt_version")
+    upsert(
+        conn, "classifications", {**row, "method": "rules", "prompt_version": ""}, key
+    )
+    upsert(
+        conn, "classifications", {**row, "method": "human", "prompt_version": ""}, key
+    )
+    upsert(
+        conn,
+        "classifications",
+        {**row, "method": "rules", "prompt_version": "", "category": "other"},
+        key,
+    )  # same key: updated, not duplicated
+    rows = conn.execute("SELECT method, category FROM classifications ORDER BY 1")
+    assert [(r["method"], r["category"]) for r in rows] == [
+        ("human", "security"),
+        ("rules", "other"),
+    ]
+
+
 def test_connect_twice_keeps_data(tmp_path: Path) -> None:
     path = tmp_path / "x.sqlite"
     with closing(connect(path)) as first:
