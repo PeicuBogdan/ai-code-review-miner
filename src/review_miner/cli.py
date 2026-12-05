@@ -1,17 +1,73 @@
 """Command line interface: review-miner <command>."""
 
 import argparse
+import logging
 import os
 import sys
 from collections.abc import Sequence
+from contextlib import closing
+from datetime import date
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
 from review_miner import __version__
-from review_miner.config import ConfigError, load_config, load_env_settings
+from review_miner.collect import collect_repo
+from review_miner.config import (
+    REPO_NAME,
+    ConfigError,
+    load_config,
+    load_env_settings,
+)
+from review_miner.db import StorageError, connect
+from review_miner.detect import build_rules, run_detect
+from review_miner.github import GitHubClient, GitHubError
+from review_miner.http_cache import HttpCache
+from review_miner.status import NO_DATA, summarize
 
 DEFAULT_CONFIG = Path("config.yaml")
+
+
+def _iso_date(text: str) -> str:
+    """argparse type: a YYYY-MM-DD date (returned as text, like in config.yaml)."""
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"not a date like 2026-08-01: {text!r}"
+        ) from None
+
+
+def _repo_name(text: str) -> str:
+    """argparse type: owner/name."""
+    if not REPO_NAME.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"not in the form owner/name: {text!r}")
+    return text
+
+
+def _positive_int(text: str) -> int:
+    """argparse type: an integer of at least 1."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number of at least 1: {text!r}"
+        )
+    return value
+
+
+def _non_negative_int(text: str) -> int:
+    """argparse type: an integer of at least 0."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be a whole number, 0 or more: {text!r}")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,6 +88,42 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
         "check-config", help="validate config.yaml and show what is set"
+    )
+
+    collect = commands.add_parser(
+        "collect", help="download AI pull requests and their reviews from GitHub"
+    )
+    collect.add_argument(
+        "--repo",
+        type=_repo_name,
+        help="only this repository (default: all in config.yaml)",
+    )
+    collect.add_argument(
+        "--since", type=_iso_date, help="first PR creation date (YYYY-MM-DD)"
+    )
+    collect.add_argument(
+        "--until", type=_iso_date, help="last PR creation date (YYYY-MM-DD)"
+    )
+    collect.add_argument(
+        "--limit",
+        type=_positive_int,
+        help="newest AI PRs to fetch per repository (default: collection.max_ai_prs_per_repo)",
+    )
+    collect.add_argument(
+        "--list-only",
+        action="store_true",
+        help="only list the PRs and detect AI ones (about 1 request per 100 PRs)",
+    )
+
+    commands.add_parser(
+        "detect", help="recompute AI / bot / noise flags from the stored data (offline)"
+    )
+    status = commands.add_parser("status", help="show what is stored (offline)")
+    status.add_argument(
+        "--sample",
+        type=_non_negative_int,
+        default=0,
+        help="also show N random human comments, to tune the noise filters",
     )
     return parser
 
@@ -70,13 +162,103 @@ def check_config(config_path: Path) -> int:
     return 0
 
 
+def collect_command(
+    config: dict[str, Any], args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> int:
+    """Download PRs for one or all configured repositories (stops at the first GitHub error)."""
+    settings = config["collection"]
+    since = args.since or settings["since"]
+    until = args.until or settings["until"]
+    if since > until:  # a usage error (exit 2) comes before a missing token (exit 1)
+        parser.error(f"--since {since} is after --until {until}")
+    env = load_env_settings(os.environ, config["budget"]["default_max_cost_usd"])
+    if not env.github_token:
+        print(
+            "error: GITHUB_TOKEN is not set. Put it in .env (see .env.example) "
+            "or in the environment.",
+            file=sys.stderr,
+        )
+        return 1
+    repos = [args.repo] if args.repo else config["repos"]
+    github = config["github"]
+    rules = build_rules(config)
+
+    with (
+        closing(connect(config["storage"]["db_path"])) as conn,
+        HttpCache(config["storage"]["http_cache_path"]) as cache,
+    ):
+        client = GitHubClient(
+            env.github_token,
+            cache,
+            api_url=github["api_url"],
+            api_version=github["api_version"],
+            timeout_s=github["timeout_s"],
+            max_retries=github["max_retries"],
+        )
+        with closing(client):
+            for repo in repos:
+                summary = collect_repo(
+                    conn,
+                    client,
+                    rules,
+                    repo,
+                    since=since,
+                    until=until,
+                    max_ai_prs=args.limit or settings["max_ai_prs_per_repo"],
+                    per_page=github["per_page"],
+                    list_only=args.list_only,
+                )
+                print(
+                    f"{summary.repo}: {summary.listed} PRs listed, "
+                    f"{summary.targets} AI PRs in the sample, "
+                    f"{summary.fetched} fetched, {summary.failed} failed"
+                )
+    return 0
+
+
+def detect_command(config: dict[str, Any]) -> int:
+    """Recompute detected columns for everything stored (no database file is created)."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        summary = run_detect(conn, build_rules(config))
+    print(f"{summary.prs} pull requests checked, {summary.ai_prs} AI-written")
+    return 0
+
+
+def status_command(config: dict[str, Any], sample: int) -> int:
+    """Print the status of the stored data (without creating a database file)."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        print(summarize(conn, sample))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run a command and return the exit code: 0 ok, 1 configuration error (2 is argparse's)."""
-    args = build_parser().parse_args(argv)
+    """Run a command and return the exit code.
+
+    0 ok, 1 an error the user can fix (configuration, token, GitHub, storage),
+    2 invalid command line (argparse's own code).
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
         if args.command == "check-config":
             return check_config(args.config)
-    except ConfigError as error:
+        config = load_config(args.config)
+        if args.command == "collect":
+            return collect_command(config, args, parser)
+        if args.command == "detect":
+            return detect_command(config)
+        if args.command == "status":
+            return status_command(config, args.sample)
+    except (ConfigError, GitHubError, StorageError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

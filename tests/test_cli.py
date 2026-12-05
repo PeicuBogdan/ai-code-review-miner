@@ -2,11 +2,17 @@
 
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
+from conftest import FakeResponse, FakeSession
 
+from review_miner import cli as cli_module
 from review_miner.cli import main, run
+from review_miner.collect import RepoSummary
 
 FAKE_TOKEN = "fake-token-value-123"
 
@@ -111,3 +117,228 @@ def test_run_loads_dotenv_but_shell_variables_win(
     assert run() == 0
     assert os.environ["GITHUB_TOKEN"] == "from-dotenv"
     assert os.environ["ANTHROPIC_API_KEY"] == "from-shell"
+
+
+# ---- collect / detect / status ------------------------------------------------------
+
+
+@pytest.fixture
+def local_config(root: Path, tmp_path: Path) -> Path:
+    """The real config.yaml with storage inside tmp_path, one repo and a fake API host."""
+    config = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+    config["storage"] = {
+        "db_path": str(tmp_path / "db.sqlite"),
+        "http_cache_path": str(tmp_path / "cache.sqlite"),
+    }
+    config["github"]["api_url"] = "https://api.example.com"
+    config["repos"] = ["dotnet/runtime"]
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return path
+
+
+def cli(config: Path, *args: str) -> int:
+    return main(["--config", str(config), *args])
+
+
+def test_collect_without_a_token_exits_with_one_and_names_the_variable(
+    local_config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli(local_config, "collect") == 1
+    captured = capsys.readouterr()
+    assert "GITHUB_TOKEN" in captured.err
+    assert ".env" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["collect", "--since", "08/01/2026"],
+        ["collect", "--until", "2026-13-40"],
+        ["collect", "--repo", "no-slash"],
+        ["collect", "--repo", "../etc/passwd"],
+        ["collect", "--limit", "0"],
+        ["collect", "--limit", "many"],
+        ["status", "--sample", "-1"],
+    ],
+)
+def test_invalid_arguments_exit_with_two(local_config: Path, args: list[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli(local_config, *args)
+    assert exit_info.value.code == 2
+
+
+def test_since_after_until_exits_with_two(
+    local_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", FAKE_TOKEN)
+    with pytest.raises(SystemExit) as exit_info:
+        cli(local_config, "collect", "--since", "2026-10-01", "--until", "2026-09-01")
+    assert exit_info.value.code == 2
+
+
+def test_status_without_a_database_says_there_is_no_data_and_creates_nothing(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli(local_config, "status") == 0
+    assert "no data yet" in capsys.readouterr().out
+    assert not (tmp_path / "db.sqlite").exists()
+
+
+def test_detect_and_status_without_a_database_create_nothing(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli(local_config, "detect") == 0
+    assert cli(local_config, "status", "--sample", "3") == 0
+    assert capsys.readouterr().out.count("no data yet") == 2
+    assert not (tmp_path / "db.sqlite").exists()
+
+
+def test_commands_report_a_broken_config_with_exit_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("llm: {}\n", encoding="utf-8")
+    for command in ("collect", "detect", "status"):
+        assert main(["--config", str(bad), command]) == 1
+    assert capsys.readouterr().err.count("error:") == 3
+
+
+def test_collect_detect_and_status_end_to_end_with_a_fake_github(
+    local_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fake_session: FakeSession,
+    github_fixture: Callable[[str], Any],
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", FAKE_TOKEN)
+    real_client = cli_module.GitHubClient
+    monkeypatch.setattr(
+        cli_module,
+        "GitHubClient",
+        lambda *args, **kwargs: real_client(*args, session=fake_session, **kwargs),
+    )
+    base = "https://api.example.com/repos/dotnet/runtime"
+    fake_session.add(
+        base, FakeResponse(body=github_fixture("pull_detail_copilot")["base"]["repo"])
+    )
+    fake_session.add(
+        f"{base}/pulls?direction=desc&per_page=100&sort=created&state=all",
+        FakeResponse(body=github_fixture("pulls_list")),
+    )
+
+    assert cli(local_config, "collect", "--list-only") == 0
+    out = capsys.readouterr().out
+    assert (
+        "dotnet/runtime: 2 PRs listed, 1 AI PRs in the sample, 0 fetched, 0 failed"
+        in out
+    )
+    assert FAKE_TOKEN not in out
+    assert fake_session.calls[0]["headers"]["Authorization"] == f"Bearer {FAKE_TOKEN}"
+
+    assert cli(local_config, "detect") == 0
+    assert "2 pull requests checked, 1 AI-written" in capsys.readouterr().out
+
+    assert cli(local_config, "status") == 0
+    status = capsys.readouterr().out
+    assert "dotnet/runtime" in status
+    assert "AI-written: 1 (copilot 1)" in status
+
+
+def test_github_errors_become_an_exit_code_and_a_message_not_a_traceback(
+    local_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fake_session: FakeSession,
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", FAKE_TOKEN)
+    real_client = cli_module.GitHubClient
+    monkeypatch.setattr(
+        cli_module,
+        "GitHubClient",
+        lambda *args, **kwargs: real_client(*args, session=fake_session, **kwargs),
+    )
+    fake_session.add("https://api.example.com/repos/dotnet/runtime", FakeResponse(401))
+    assert cli(local_config, "collect") == 1
+    captured = capsys.readouterr()
+    assert "rejected the token" in captured.err
+    assert FAKE_TOKEN not in captured.out + captured.err
+
+
+def test_a_usage_error_beats_a_missing_token(
+    local_config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:  # no GITHUB_TOKEN is set here
+        cli(local_config, "collect", "--since", "2026-10-01", "--until", "2026-09-01")
+    assert exit_info.value.code == 2
+    assert "--since 2026-10-01 is after --until 2026-09-01" in capsys.readouterr().err
+
+
+@pytest.fixture
+def captured_collect(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Replace collect_repo with a recorder, so no GitHub call is made."""
+    calls: list[dict[str, Any]] = []
+
+    def record(conn: Any, client: Any, rules: Any, repo: str, **kwargs: Any) -> Any:
+        calls.append({"repo": repo, **kwargs})
+        return RepoSummary(repo, 0, 0, 0, 0, 0)
+
+    monkeypatch.setenv("GITHUB_TOKEN", FAKE_TOKEN)
+    monkeypatch.setattr(cli_module, "collect_repo", record)
+    return calls
+
+
+def test_collect_uses_the_config_defaults(
+    local_config: Path, captured_collect: list[dict[str, Any]]
+) -> None:
+    assert cli(local_config, "collect") == 0
+    (call,) = captured_collect
+    assert call["repo"] == "dotnet/runtime"
+    assert (call["since"], call["until"]) == ("2026-08-01", "2026-11-05")
+    assert call["max_ai_prs"] == 100
+    assert call["list_only"] is False
+
+
+def test_collect_options_override_the_config(
+    local_config: Path, captured_collect: list[dict[str, Any]]
+) -> None:
+    args = [
+        "collect",
+        "--repo",
+        "dotnet/fsharp",
+        "--since",
+        "2026-09-01",
+        "--until",
+        "2026-10-01",
+    ]
+    assert cli(local_config, *args, "--limit", "10", "--list-only") == 0
+    (call,) = captured_collect
+    assert call["repo"] == "dotnet/fsharp"  # only that repo, not the configured one
+    assert (call["since"], call["until"]) == ("2026-09-01", "2026-10-01")
+    assert call["max_ai_prs"] == 10
+    assert call["list_only"] is True
+
+
+def test_collect_goes_through_all_configured_repos(
+    root: Path, tmp_path: Path, captured_collect: list[dict[str, Any]]
+) -> None:
+    config = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+    config["storage"] = {
+        "db_path": str(tmp_path / "d.sqlite"),
+        "http_cache_path": str(tmp_path / "c.sqlite"),
+    }
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert cli(path, "collect") == 0
+    assert [c["repo"] for c in captured_collect] == config["repos"]
+
+
+def test_unusable_database_path_exits_with_one(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = yaml.safe_load(local_config.read_text(encoding="utf-8"))
+    config["storage"]["db_path"] = str(tmp_path)  # a folder, not a database file
+    local_config.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert cli(local_config, "status") == 1
+    assert "cannot open database" in capsys.readouterr().err
