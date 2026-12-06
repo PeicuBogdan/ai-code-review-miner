@@ -15,13 +15,31 @@ checks) that stop them at the source.
 | M0 | Repo setup, config loader, CLI skeleton, CI | done |
 | M1 | Collect PRs, reviews, comments and commits from GitHub into SQLite | done |
 | M2 | Classify feedback (regex rules + optional LLM, checked against reviewed labels) | rules and evaluation done, LLM planned |
-| M3 | Metrics and report: top recurring problems | planned |
+| M3 | Metrics and report: top recurring problems | done ([report](reports/report.md)) |
 | M4 | Proposed pipeline fixes: rules files and CI checks | planned |
 | M5 | Before/after experiment on a small Spring Boot project | planned |
 
-M0, M1 and the rule-based part of M2 exist today. Commands: `check-config`, `collect`, `detect`,
-`status` (see [Collecting data](#collecting-data-m1)), `export-sample`, `classify --rules`,
-`import-labels` and `evaluate` (see [Classification](#classification-m2)).
+M0, M1, the rule-based part of M2 and M3 exist today. Commands: `check-config`, `collect`,
+`detect`, `status` (see [Collecting data](#collecting-data-m1)), `export-sample`,
+`classify --rules`, `import-labels`, `evaluate` (see [Classification](#classification-m2)) and
+`report` (see [Findings](#findings-m3)).
+
+## Findings (M3)
+
+Full report with every number and its N: [reports/report.md](reports/report.md), written by
+`uv run review-miner report` (offline). Data: 285 AI-written pull requests (GitHub Copilot coding
+agent and Claude Code) in 3 public repositories, created August to November 2026.
+
+- **Reviewers steer instead of blocking.** Only 13 of 110 closed, human-reviewed PRs got
+  "request changes" (all in one repository), but 68% of PRs with human feedback (115 of 169) got
+  new commits after it, and Copilot was restarted after the feedback in 67 of the 105 Copilot PRs that got some.
+- **Top problems in the labelled sample:** scope creep (10 comments), CI failures (6) and
+  correctness (6). The sample is small (n = 41 real comments), so these are a direction, not a
+  ranking.
+- **Regex rules are a weak baseline:** written blind and frozen before the labels, they reach 68%
+  coverage, 57% precision and 46% accuracy. That is the number an LLM classifier has to beat.
+- **Noise survives account-based filters:** 31% of labelled comments were not real feedback,
+  mostly AI-generated reviews posted from human accounts and humans replying to bot reviews.
 
 ## Quickstart
 

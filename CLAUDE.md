@@ -71,4 +71,4 @@ Check which model ran with /tasks. One session per milestone. Ask before reading
 - prompts/ — versioned LLM prompts (M2) · reports/ — generated report (M3) · data/ — local DB + cache (gitignored)
 
 ## Status
-M0 Setup ☑ · M1 Collection ☑ · M2 Classification ☑ (lite: rules + evaluation; LLM classifier pending) · M3 Report ☐ · M4 Pipeline fixes ☐ · M5 Experiment ☐
+M0 Setup ☑ · M1 Collection ☑ · M2 Classification ☑ (lite: rules + evaluation; LLM classifier pending) · M3 Report ☑ (lite: metrics + top problems from human labels) · M4 Pipeline fixes ☐ · M5 Experiment ☐
