@@ -297,6 +297,30 @@ def test_import_labels_and_evaluate_end_to_end(
     out = capsys.readouterr().out
     assert "2 labels imported (of them 1 noise), 0 skipped (empty); 1 marked" in out
     assert "accuracy (no match = other): 1/1 (100%)" in out
+    report = tmp_path / "out" / "report.md"
+    assert cli(local_config, "report", "--out", str(report)) == 0
+    assert f"report written to {report}" in capsys.readouterr().out
+    assert "## 3. Top 1 problems" in report.read_text(encoding="utf-8")
+
+
+def test_report_without_a_database_creates_nothing(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "r.md"
+    assert cli(local_config, "report", "--out", str(out)) == 0
+    assert "no data yet" in capsys.readouterr().out
+    assert not out.exists() and not (tmp_path / "db.sqlite").exists()
+
+
+def test_report_without_labels_exits_with_one(
+    local_config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = connect(tmp_path / "db.sqlite")
+    upsert(db, "repos", {"id": 1, "full_name": "o/r"})
+    db.commit()
+    db.close()
+    assert cli(local_config, "report", "--out", str(tmp_path / "r.md")) == 1
+    assert "classify --rules" in capsys.readouterr().err
 
 
 def test_export_sample_rejects_a_bad_per_repo(local_config: Path) -> None:

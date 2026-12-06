@@ -26,6 +26,7 @@ from review_miner.evaluate import evaluate, format_evaluation
 from review_miner.github import GitHubClient, GitHubError
 from review_miner.http_cache import HttpCache
 from review_miner.labels import LabelError, export_sample, import_labels
+from review_miner.report import write_report
 from review_miner.rules import build_category_rules, run_rules
 from review_miner.status import NO_DATA, summarize
 
@@ -173,6 +174,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_parser(
         "evaluate", help="compare the rule-based labels with the human labels (offline)"
+    )
+    report = commands.add_parser(
+        "report",
+        help="write the Markdown report with metrics and top problems (offline)",
+    )
+    report.add_argument(
+        "--out",
+        type=Path,
+        default=Path("reports/report.md"),
+        help="file to write (default: reports/report.md)",
     )
     return parser
 
@@ -353,6 +364,22 @@ def evaluate_command(config: dict[str, Any]) -> int:
     return 0
 
 
+def report_command(config: dict[str, Any], out: Path) -> int:
+    """Write the report (no database file is created)."""
+    db_path = Path(config["storage"]["db_path"])
+    if not db_path.exists():
+        print(NO_DATA)
+        return 0
+    with closing(connect(db_path)) as conn:
+        try:
+            path = write_report(conn, config, out)
+        except OSError as error:
+            print(f"error: cannot write the report to {out}: {error}", file=sys.stderr)
+            return 1
+    print(f"report written to {path}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a command and return the exit code.
 
@@ -380,6 +407,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return import_labels_command(config, args)
         if args.command == "evaluate":
             return evaluate_command(config)
+        if args.command == "report":
+            return report_command(config, args.out)
     except (ConfigError, GitHubError, StorageError, LabelError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
