@@ -110,6 +110,11 @@ def test_report_has_every_section_and_the_numbers() -> None:
     assert "Claude Code 1, GitHub Copilot coding agent 1" in text
     assert "| All | 2 | 1 | 0 | 1 |" in text
     assert "n = 41" in text
+    assert "up to the newest 100 AI PRs per repository (o/a had 1, o/b had 1)." in text
+    assert (
+        "60 comments sampled (20 per repository, seed 42), 1 skipped as empty, 59 labelled;"
+        in text
+    )
     assert "collected on 2026-12-05" in text
 
 

@@ -158,7 +158,8 @@ by classification and the report.
 **Known limits.**
 - A signal can be removed afterwards (an edited PR body, a renamed branch), so the AI PR count is a
   lower bound.
-- The sample is the newest 100 AI PRs per repository in a three-month window, not a random sample.
+- The sample is up to the newest 100 AI PRs per repository (dotnet/fsharp had 85) in a
+  three-month window, not a random sample.
 - One reviewer dominates each repository: 172 of 389 comments in dotnet/runtime, 68 of 111 in
   github/gh-aw and 96 of 136 in dotnet/fsharp come from a single person each, so category shares
   mostly reflect those people's habits.

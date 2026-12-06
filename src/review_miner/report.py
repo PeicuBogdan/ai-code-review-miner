@@ -57,6 +57,7 @@ BLIND_BASELINE = Baseline(
     correct=19,
     commit="a9dbd57",
 )
+SAMPLED = 60  # comments exported for labelling: 20 per repository, seed 42
 
 
 def quote(text: str, limit: int = QUOTE_CHARS) -> str:
@@ -107,12 +108,18 @@ def _population(
         [name, str(m.prs), str(m.merged), str(m.closed_unmerged), str(m.open)]
         for name, m in groups.items()
     ]
+    short = [
+        f"{name} had {m.prs}"
+        for name, m in groups.items()
+        if name != "All" and m.prs < cap
+    ]
+    short_text = f" ({', '.join(short)})" if short else ""
     return [
         "## 1. Population",
         "",
         f"**{total.prs} AI-written pull requests** with full details, created "
-        f"{window[0]} to {window[1]} in {len(groups) - 1} public repositories "
-        f"(the newest {cap} AI PRs per repository). Agents: {agent_text}.",
+        f"{window[0]} to {window[1]} in {len(groups) - 1} public repositories, "
+        f"up to the newest {cap} AI PRs per repository{short_text}. Agents: {agent_text}.",
         "",
         *_table(["", "PRs", "merged", "closed without merge", "open"], rows),
     ]
@@ -159,9 +166,10 @@ def _problems(
     lines = [
         f"## 3. Top {len(problems)} problems (human labels)",
         "",
-        f"> **Small sample.** {evaluation.labelled} labelled comments, {evaluation.noise} of them "
-        f"noise, so **n = {real}** real feedback comments: one comment moves a share by about "
-        f"{100 / real if real else 0:.1f} points. 20 comments per repository (seed 42), pre-labelled with "
+        f"> **Small sample.** {SAMPLED} comments sampled (20 per repository, seed 42), "
+        f"{SAMPLED - evaluation.labelled} skipped as empty, {evaluation.labelled} labelled; "
+        f"{evaluation.noise} of them noise, so **n = {real}** real feedback comments: one comment "
+        f"moves a share by about {100 / real if real else 0:.1f} points. Pre-labelled with "
         "ChatGPT and reviewed row by row by the author (3 labels changed).",
         "",
         *_table(
@@ -240,7 +248,7 @@ def _limits(window: tuple[str, str], cap: int, labels_real: int) -> list[str]:
         "",
         "- A PR counts as AI-written by its author, branch or a marker in its body. Signals can "
         "be removed afterwards, so the AI PR count is a lower bound.",
-        f"- The sample is the newest {cap} AI PRs per repository created {window[0]} to "
+        f"- The sample is up to the newest {cap} AI PRs per repository created {window[0]} to "
         f"{window[1]}, not a random sample; slow PRs had about a month to finish.",
         "- One reviewer writes most of the comments in each repository, so the categories "
         "mostly reflect those people's habits.",
